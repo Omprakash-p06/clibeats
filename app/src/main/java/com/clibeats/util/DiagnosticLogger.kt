@@ -7,6 +7,20 @@ import com.clibeats.BuildConfig
 
 object DiagnosticLogger {
     private const val TAG = "CliBeatsDiagnostic"
+    private const val PERF_TAG = "CliBeatsPerf"
+
+    @Volatile
+    private var pendingTrackId: String? = null
+
+    @Volatile
+    private var pendingSelectedAtMs: Long = 0L
+
+    private fun nowMs(): Long =
+        runCatching {
+            android.os.SystemClock.elapsedRealtime()
+        }.getOrElse {
+            System.currentTimeMillis()
+        }
 
     fun generateTraceId(): String = java.util.UUID.randomUUID().toString().take(8)
 
@@ -45,7 +59,29 @@ object DiagnosticLogger {
         trackId: String,
         title: String,
     ) {
+        pendingTrackId = trackId
+        pendingSelectedAtMs = nowMs()
         safeLog(Log.INFO, "[$traceId] TRACK_SELECTED: trackId=$trackId, title='$title'")
+    }
+
+    fun logResolveLatency(
+        trackId: String,
+        source: String,
+        resolveMs: Long,
+    ) {
+        runCatching { Log.i(PERF_TAG, "RESOLVE_DONE trackId=$trackId source=$source resolveMs=$resolveMs") }
+    }
+
+    fun logFirstAudio(trackId: String?) {
+        val selectedId = pendingTrackId
+        val startedAt = pendingSelectedAtMs
+        if (selectedId != null && (trackId == null || trackId == selectedId)) {
+            pendingTrackId = null
+            if (startedAt > 0L) {
+                val elapsedMs = (nowMs() - startedAt).coerceAtLeast(0L)
+                runCatching { Log.i(PERF_TAG, "TAP_TO_PLAYING trackId=$selectedId elapsedMs=$elapsedMs") }
+            }
+        }
     }
 
     fun logStreamResolutionStarted(

@@ -20,6 +20,7 @@ data class ExtractedStreamInfo(
     val mimeType: String,
     val bitrate: Int,
     val expiresAtMs: Long,
+    val userAgent: String? = null,
 )
 
 object StreamUrlDeobfuscator {
@@ -36,6 +37,7 @@ object StreamUrlDeobfuscator {
         streamingData: JsonElement,
         traceId: String,
         tier: StreamTier = StreamTier.HIGH,
+        preferMp4Container: Boolean = false,
     ): ExtractedStreamInfo? {
         val obj = runCatching { streamingData.jsonObject }.getOrNull() ?: return null
         val formats =
@@ -53,7 +55,12 @@ object StreamUrlDeobfuscator {
             compareByDescending<JsonElement> { it.stringField("mimeType").contains("mp4", ignoreCase = true) }
         val bitrateComparator =
             when (tier) {
-                StreamTier.HIGH -> compareByDescending<JsonElement> { it.bitrateOrZero() }.then(mp4First)
+                StreamTier.HIGH ->
+                    if (preferMp4Container) {
+                        mp4First.thenByDescending { it.bitrateOrZero() }
+                    } else {
+                        compareByDescending<JsonElement> { it.bitrateOrZero() }.then(mp4First)
+                    }
                 // Low: lowest known bitrate, unknown bitrates last.
                 StreamTier.LOW ->
                     compareBy<JsonElement> { if (it.bitrateOrZero() <= 0) 1 else 0 }

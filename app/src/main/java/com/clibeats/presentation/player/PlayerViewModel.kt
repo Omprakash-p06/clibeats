@@ -326,10 +326,17 @@ class PlayerViewModel
                     }
                     _extrasLoading.value = true
                     try {
-                        val filled = tool.enrich(best, translate, pronounce, translationTarget())
-                        enriched[key] = filled
-                        emit(loaded(filled))
-                        if (track.providerId != LOCAL_PROVIDER) onlineLyrics?.save(track.id, filled)
+                        var lastOnline = best
+                        tool.enrichProgressively(best, translate, pronounce, translationTarget()).collect { update ->
+                            if (update.fromOnline) {
+                                lastOnline = update.lyrics
+                                enriched[key] = lastOnline
+                            }
+                            emit(loaded(update.lyrics))
+                        }
+                        if (lastOnline != best && track.providerId != LOCAL_PROVIDER) {
+                            onlineLyrics?.save(track.id, lastOnline)
+                        }
                     } finally {
                         _extrasLoading.value = false
                     }

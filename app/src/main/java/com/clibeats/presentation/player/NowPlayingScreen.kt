@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -382,354 +383,387 @@ fun NowPlayingScreen(
                 base = themeBackground,
                 lightTheme = lightTheme,
             )
-            Column(
+            BoxWithConstraints(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .safeDrawingPadding()
-                        .padding(horizontal = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                        .safeDrawingPadding(),
             ) {
-                // ── Header ──
+                val layout =
+                    nowPlayingLayout(
+                        availableWidth = maxWidth,
+                        availableHeight = maxHeight,
+                        fontScale = LocalDensity.current.fontScale,
+                    )
                 Column(
-                    modifier = Modifier.fillMaxWidth().then(dragToDismiss).then(closeAction).padding(vertical = 8.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = layout.horizontalPadding),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // Grab handle hints that the screen can be dragged down.
-                    Box(
-                        Modifier
-                            .size(width = 36.dp, height = 4.dp)
-                            .background(CliBeatsBorderInactive, RoundedCornerShape(2.dp)),
-                    )
-                    // Where it's playing from, on top of the cover: the source, then the playlist or album.
-                    // Folds away while lyrics are open.
-                    val headerT = lyricsProgress.coerceIn(0f, 1f)
+                    // ── Header ──
                     Column(
                         modifier =
                             Modifier
-                                .heightIn(max = lerpDp(HEADER_SOURCE_HEIGHT, 0.dp, headerT))
-                                .clipToBounds()
-                                .graphicsLayer { alpha = (1f - headerT * 2f).coerceIn(0f, 1f) },
+                                .fillMaxWidth()
+                                .then(dragToDismiss)
+                                .then(closeAction)
+                                .padding(vertical = layout.headerVerticalPadding),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        playingFromSource(state)?.let { source ->
-                            Text(
-                                text = "PLAYING FROM ${source.uppercase()}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CliBeatsTextSecondary,
-                                maxLines = 1,
-                                modifier = Modifier.padding(top = 10.dp),
-                            )
-                            playingFromLabel(state)?.let { from ->
+                        // Grab handle hints that the screen can be dragged down.
+                        Box(
+                            Modifier
+                                .size(width = 36.dp, height = 4.dp)
+                                .background(CliBeatsBorderInactive, RoundedCornerShape(2.dp)),
+                        )
+                        // Where it's playing from, on top of the cover: the source, then the playlist or album.
+                        // Folds away while lyrics are open.
+                        val headerT = lyricsProgress.coerceIn(0f, 1f)
+                        Column(
+                            modifier =
+                                Modifier
+                                    .heightIn(max = lerpDp(layout.headerSourceHeight, 0.dp, headerT))
+                                    .clipToBounds()
+                                    .graphicsLayer { alpha = (1f - headerT * 2f).coerceIn(0f, 1f) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            playingFromSource(state)?.let { source ->
                                 Text(
-                                    text = from,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = fromColor,
+                                    text = "PLAYING FROM ${source.uppercase()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CliBeatsTextSecondary,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(top = layout.playingFromTopPadding),
                                 )
+                                playingFromLabel(state)?.let { from ->
+                                    Text(
+                                        text = from,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = fromColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                // The queue opens from the button under the controls; no header line, so the cover sits higher.
-                Spacer(Modifier.height(4.dp))
+                    // The queue opens from the button under the controls; no header line, so the cover sits higher.
+                    Spacer(Modifier.height(layout.afterHeaderGap))
 
-                // ── Artwork ──
-                // A queue pager: swipe the cover left / right to move between this song, the previous one and
-                // the next queued or suggested one. Each page layers the small (already cached) thumbnail under
-                // the high-res cover, so a swipe never lands on a blank square.
-                val artworkDescription = track?.let { "Artwork for ${it.title}" } ?: "No artwork"
-                val coverQueue = queue.ifEmpty { listOfNotNull(track) }
-                val thumbUrl = artworkUrlFor(track?.artworkUrl, ARTWORK_THUMB_PX)
-                // The cover's area takes all the height left over, so the controls and the icons below them
-                // sit the same distance from the bottom on every phone; on tall screens the spare room goes
-                // above and below the cover instead of piling up under the icons.
-                Box(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (showLyrics) {
-                        CompositionLocalProvider(LocalLyricsTypography provides lyricsTypography) {
-                            LyricsPanel(
-                                state = lyricsState,
-                                playback = state,
-                                isLocalSong = track?.providerId == "local",
-                                onSeek = viewModel::seekTo,
-                                livePosition = viewModel::livePositionMs,
-                                positionTicks = positionState,
-                                extras =
-                                    LyricsExtras(
-                                        showTranslation = showTranslation,
-                                        showPronunciation = showPronunciation,
-                                        loading = extrasLoading,
-                                        onToggleTranslation = { viewModel.setShowTranslation(!showTranslation) },
-                                        onTogglePronunciation = { viewModel.setShowPronunciation(!showPronunciation) },
-                                    ),
-                                modifier =
-                                    Modifier.graphicsLayer {
-                                        val p = lyricsProgress
-                                        alpha = ((p - LYRICS_FADE_FROM) / (1f - LYRICS_FADE_FROM)).coerceIn(0f, 1f)
-                                        translationY = (1f - p) * -LYRICS_SLIDE_DP.dp.toPx()
-                                    },
-                                sourceMenu =
-                                    if (track == null || track.providerId == "local") {
-                                        null
-                                    } else {
-                                        LyricsSourceMenu(
-                                            sources = lyricsSources?.takeIf { it.trackId == track.id },
-                                            onOpen = viewModel::loadLyricsSources,
-                                            onPick = viewModel::chooseLyricsSource,
-                                        )
-                                    },
-                            )
+                    // ── Artwork ──
+                    // A queue pager: swipe the cover left / right to move between this song, the previous one and
+                    // the next queued or suggested one. Each page layers the small (already cached) thumbnail under
+                    // the high-res cover, so a swipe never lands on a blank square.
+                    val artworkDescription = track?.let { "Artwork for ${it.title}" } ?: "No artwork"
+                    val coverQueue = queue.ifEmpty { listOfNotNull(track) }
+                    val thumbUrl = artworkUrlFor(track?.artworkUrl, ARTWORK_THUMB_PX)
+                    // The cover's area takes all the height left over, so the controls and the icons below them
+                    // sit the same distance from the bottom on every phone; on tall screens the spare room goes
+                    // above and below the cover instead of piling up under the icons.
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (showLyrics) {
+                            CompositionLocalProvider(LocalLyricsTypography provides lyricsTypography) {
+                                LyricsPanel(
+                                    state = lyricsState,
+                                    playback = state,
+                                    isLocalSong = track?.providerId == "local",
+                                    onSeek = viewModel::seekTo,
+                                    livePosition = viewModel::livePositionMs,
+                                    positionTicks = positionState,
+                                    extras =
+                                        LyricsExtras(
+                                            showTranslation = showTranslation,
+                                            showPronunciation = showPronunciation,
+                                            loading = extrasLoading,
+                                            onToggleTranslation = { viewModel.setShowTranslation(!showTranslation) },
+                                            onTogglePronunciation = {
+                                                viewModel.setShowPronunciation(!showPronunciation)
+                                            },
+                                        ),
+                                    modifier =
+                                        Modifier.graphicsLayer {
+                                            val p = lyricsProgress
+                                            alpha = ((p - LYRICS_FADE_FROM) / (1f - LYRICS_FADE_FROM)).coerceIn(0f, 1f)
+                                            translationY = (1f - p) * -LYRICS_SLIDE_DP.dp.toPx()
+                                        },
+                                    sourceMenu =
+                                        if (track == null || track.providerId == "local") {
+                                            null
+                                        } else {
+                                            LyricsSourceMenu(
+                                                sources = lyricsSources?.takeIf { it.trackId == track.id },
+                                                onOpen = viewModel::loadLyricsSources,
+                                                onPick = viewModel::chooseLyricsSource,
+                                            )
+                                        },
+                                )
+                            }
                         }
-                    }
-                    if (showArtwork) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    // Height first: on short screens the cover shrinks, not spilling over the title.
-                                    .aspectRatio(1f, matchHeightConstraintsFirst = true)
-                                    // Opening lyrics: the cover sinks toward its small spot above the controls.
-                                    .graphicsLayer {
-                                        val p = lyricsProgress
-                                        alpha = (1f - p * ART_FADE_SPEED).coerceIn(0f, 1f)
-                                        val scale = 1f - (1f - ART_MIN_SCALE) * p
-                                        scaleX = scale
-                                        scaleY = scale
-                                        translationY = size.height * ART_SINK * p
-                                    }.clip(RoundedCornerShape(8.dp))
-                                    .then(swipe)
-                                    .then(closeAction)
-                                    .semantics { contentDescription = artworkDescription },
-                        ) {
-                            ArtworkTrackPager(
-                                queue = coverQueue,
-                                currentIndex = state.currentIndex,
-                                currentTrackId = track?.id,
-                                swipeEnabled = gestureSettings.playerSwipeToSkip && !showLyrics,
-                                onSelectQueueIndex = viewModel::onSelectQueueIndex,
-                                reverseSwipe = gestureSettings.reversePlayerSwipe,
-                            ) { pageTrack, isActive ->
-                                ArtworkPage(track = pageTrack)
-                                if (isActive) {
-                                    val animatedUri = animatedCover?.takeIf { it.first == pageTrack.id }?.second
-                                    val motionUrl = onlineAnimatedCover?.takeIf { it.first == pageTrack.id }?.second
-                                    if (animatedUri != null && canPlayAnimatedArtwork) {
-                                        AnimatedArtwork(
-                                            uri = animatedUri,
-                                            playing = state.isPlaying && lyricsProgress < 1f,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    } else if (motionUrl != null && lyricsProgress < 1f) {
-                                        OnlineAnimatedArtwork(
-                                            url = motionUrl,
-                                            playing = state.isPlaying,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
+                        if (showArtwork) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        // Height first: on short screens the cover shrinks cleanly.
+                                        .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                                        // Opening lyrics: the cover sinks toward its small spot above the controls.
+                                        .graphicsLayer {
+                                            val p = lyricsProgress
+                                            alpha = (1f - p * ART_FADE_SPEED).coerceIn(0f, 1f)
+                                            val scale = 1f - (1f - ART_MIN_SCALE) * p
+                                            scaleX = scale
+                                            scaleY = scale
+                                            translationY = size.height * ART_SINK * p
+                                        }.clip(RoundedCornerShape(8.dp))
+                                        .then(swipe)
+                                        .then(closeAction)
+                                        .semantics { contentDescription = artworkDescription },
+                            ) {
+                                ArtworkTrackPager(
+                                    queue = coverQueue,
+                                    currentIndex = state.currentIndex,
+                                    currentTrackId = track?.id,
+                                    swipeEnabled = gestureSettings.playerSwipeToSkip && !showLyrics,
+                                    onSelectQueueIndex = viewModel::onSelectQueueIndex,
+                                    reverseSwipe = gestureSettings.reversePlayerSwipe,
+                                ) { pageTrack, isActive ->
+                                    ArtworkPage(track = pageTrack)
+                                    if (isActive) {
+                                        val animatedUri = animatedCover?.takeIf { it.first == pageTrack.id }?.second
+                                        val motionUrl = onlineAnimatedCover?.takeIf { it.first == pageTrack.id }?.second
+                                        if (animatedUri != null && canPlayAnimatedArtwork) {
+                                            AnimatedArtwork(
+                                                uri = animatedUri,
+                                                playing = state.isPlaying && lyricsProgress < 1f,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else if (motionUrl != null && lyricsProgress < 1f) {
+                                            OnlineAnimatedArtwork(
+                                                url = motionUrl,
+                                                playing = state.isPlaying,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                // With lyrics open, every gap below the lyrics tightens (follows the swipe).
-                val lyricsT = lyricsProgress.coerceIn(0f, 1f)
-                Spacer(Modifier.height(lerpDp(20.dp, 8.dp, lyricsT)))
+                    // With lyrics open, every gap below the lyrics tightens (follows the swipe).
+                    val lyricsT = lyricsProgress.coerceIn(0f, 1f)
+                    Spacer(Modifier.height(lerpDp(layout.afterArtworkGap, 8.dp, lyricsT)))
 
-                // ── Where it's playing from, then title / artist / quality (a small row while lyrics are open) ──
-                Box(modifier = Modifier.fillMaxWidth().animateContentSize().then(swipe)) {
-                    if (compactHeader) {
-                        CompactNowPlaying(
-                            title = track?.title ?: "Nothing playing",
-                            artist = track?.artist.orEmpty(),
-                            font = songFont,
-                            quality = compactQualityLine(state),
-                            qualityColor = statsColor,
-                            thumbUrl = thumbUrl,
-                            onClick = { settleLyrics(false) },
-                            modifier =
-                                Modifier.graphicsLayer {
-                                    alpha = ((lyricsProgress - COMPACT_AT) / (1f - COMPACT_AT)).coerceIn(0f, 1f)
-                                },
-                        )
-                    } else {
-                        Column(
-                            modifier =
-                                Modifier.fillMaxWidth().graphicsLayer {
-                                    alpha = (1f - lyricsProgress / COMPACT_AT).coerceIn(0f, 1f)
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(
-                                text = track?.title ?: "Nothing playing",
-                                style = nowPlayingTitleStyle(songChoice, songFont, songScale),
-                                color = CliBeatsTextPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
+                    // ── Where it's playing from, then title / artist / quality (a small row while lyrics are open) ──
+                    Box(modifier = Modifier.fillMaxWidth().animateContentSize().then(swipe)) {
+                        if (compactHeader) {
+                            CompactNowPlaying(
+                                title = track?.title ?: "Nothing playing",
+                                artist = track?.artist.orEmpty(),
+                                font = songFont,
+                                quality = compactQualityLine(state),
+                                qualityColor = statsColor,
+                                thumbUrl = thumbUrl,
+                                onClick = { settleLyrics(false) },
+                                modifier =
+                                    Modifier.graphicsLayer {
+                                        alpha = ((lyricsProgress - COMPACT_AT) / (1f - COMPACT_AT)).coerceIn(0f, 1f)
+                                    },
                             )
-                            if (!track?.artist.isNullOrBlank()) {
+                        } else {
+                            Column(
+                                modifier =
+                                    Modifier.fillMaxWidth().graphicsLayer {
+                                        alpha = (1f - lyricsProgress / COMPACT_AT).coerceIn(0f, 1f)
+                                    },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
                                 Text(
-                                    text = track!!.artist,
-                                    style = nowPlayingArtistStyle(songChoice, songFont, songScale),
-                                    color = CliBeatsTextSecondary,
-                                    maxLines = 1,
+                                    text = track?.title ?: "Nothing playing",
+                                    style =
+                                        nowPlayingTitleStyle(
+                                            songChoice,
+                                            songFont,
+                                            songScale * layout.titleScaleFactor,
+                                        ),
+                                    color = CliBeatsTextPrimary,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
                                 )
-                            }
-                            qualityPill(state)?.let { pill ->
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = pill,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = statsColor,
-                                    maxLines = 1,
-                                    modifier =
-                                        Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .border(1.dp, statsColor.copy(alpha = 0.5f), RoundedCornerShape(50))
-                                            .clickable(onClickLabel = "Show file info") { showFileInfo = true }
-                                            .padding(horizontal = 10.dp, vertical = 3.dp),
-                                )
+                                if (!track?.artist.isNullOrBlank()) {
+                                    Text(
+                                        text = track!!.artist,
+                                        style = nowPlayingArtistStyle(songChoice, songFont, songScale),
+                                        color = CliBeatsTextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                qualityPill(state)?.let { pill ->
+                                    Spacer(Modifier.height(layout.qualityPillTopGap))
+                                    Text(
+                                        text = pill,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = statsColor,
+                                        maxLines = 1,
+                                        modifier =
+                                            Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .border(1.dp, statsColor.copy(alpha = 0.5f), RoundedCornerShape(50))
+                                                .clickable(onClickLabel = "Show file info") { showFileInfo = true }
+                                                .padding(horizontal = 10.dp, vertical = 3.dp),
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                Spacer(Modifier.height(lerpDp(16.dp, 6.dp, lyricsT)))
+                    Spacer(Modifier.height(lerpDp(layout.afterInfoGap, 6.dp, lyricsT)))
 
-                // ── Waveform seek: scrub without interrupting playback, snaps back to "now"; controls on top ──
-                WaveformScrubber(
-                    trackKey = track?.id,
-                    positionMsProvider = { positionState.value },
-                    durationMs = state.durationMs,
-                    onSeek = viewModel::seekTo,
-                    height = lerpDp(WAVEFORM_FULL_HEIGHT, WAVEFORM_LYRICS_HEIGHT, lyricsT),
-                    color = waveformColor,
-                    hideControlsWhileSeeking = waveformHideControls,
-                ) {
-                    TransportControls(
-                        state = state,
-                        hint = hint,
-                        viewModel = viewModel,
-                        backdropColor = themeBackground,
-                        modifier = Modifier.fillMaxWidth().align(Alignment.Center),
-                    )
-                }
+                    // ── Waveform seek: scrub without interrupting playback, snaps back to "now"; controls on top ──
+                    WaveformScrubber(
+                        trackKey = track?.id,
+                        positionMsProvider = { positionState.value },
+                        durationMs = state.durationMs,
+                        onSeek = viewModel::seekTo,
+                        height = lerpDp(layout.waveformFullHeight, layout.waveformLyricsHeight, lyricsT),
+                        color = waveformColor,
+                        hideControlsWhileSeeking = waveformHideControls,
+                    ) {
+                        TransportControls(
+                            state = state,
+                            hint = hint,
+                            viewModel = viewModel,
+                            backdropColor = themeBackground,
+                            layout = layout,
+                            modifier = Modifier.fillMaxWidth().align(Alignment.Center),
+                        )
+                    }
 
-                // Room below the waveform; the volume row then sits between it and the action icons.
-                Spacer(Modifier.height(lerpDp(24.dp, 4.dp, lyricsT)))
+                    // Room below the waveform; the volume row then sits between it and the action icons.
+                    Spacer(Modifier.height(lerpDp(layout.afterWaveformGap, 4.dp, lyricsT)))
 
-                // ── Volume + equalizer: the two controls that belong with the song (folded away with lyrics) ──
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = lerpDp(VOLUME_ROW_HEIGHT, 0.dp, lyricsT))
-                            .clipToBounds()
-                            .graphicsLayer { alpha = 1f - lyricsT }
-                            .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "VOL",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CliBeatsTextSecondary,
-                    )
-                    Slider(
-                        value = volume,
-                        thumb = {
-                            Box(
-                                Modifier
-                                    .size(width = 4.dp, height = 20.dp)
-                                    .background(CliBeatsAccent, RoundedCornerShape(2.dp)),
-                            )
-                        },
-                        onValueChange = viewModel::setVolume,
-                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
-                        colors =
-                            SliderDefaults.colors(
-                                thumbColor = CliBeatsAccent,
-                                activeTrackColor = CliBeatsAccent,
-                                inactiveTrackColor = CliBeatsBorderInactive,
-                            ),
-                    )
-                    Text(
-                        text = "${(volume * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CliBeatsAccent,
-                    )
-                    Text(
-                        text = "[ EQ ]",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = CliBeatsAccent,
+                    // ── Volume + equalizer: the two controls that belong with the song (folded away with lyrics) ──
+                    Row(
                         modifier =
                             Modifier
-                                .padding(start = 12.dp)
-                                .clickable(onClickLabel = "Open equalizer", onClick = onOpenEqualizer)
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
-                    )
-                    if (audioOutput != null) {
-                        val activity = LocalContext.current
-                        AudioOutputChip(output = audioOutput, onClick = { viewModel.openOutputSwitcher(activity) })
-                    }
-                }
-
-                // ── Bottom actions: sleep timer · queue · add to playlist · favourite ──
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val sleepLabel =
-                        when (val t = sleepTimer) {
-                            SleepTimer.Off -> null
-                            is SleepTimer.Countdown -> "${t.remainingMin}m"
-                            SleepTimer.EndOfTrack -> "end"
-                        }
-                    Row(
-                        modifier = Modifier.clickable { showSleepDialog = true }.padding(12.dp),
+                                .fillMaxWidth()
+                                .heightIn(max = lerpDp(layout.volumeRowHeight, 0.dp, lyricsT))
+                                .clipToBounds()
+                                .graphicsLayer { alpha = 1f - lyricsT }
+                                .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            Icons.Outlined.Bedtime,
-                            contentDescription = "Sleep timer" + (sleepLabel?.let { ": $it" } ?: ""),
-                            tint = if (sleepLabel != null) CliBeatsAccent else CliBeatsTextSecondary,
+                        Text(
+                            text = "VOL",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CliBeatsTextSecondary,
                         )
-                        if (sleepLabel != null) {
-                            Text(" $sleepLabel", style = MaterialTheme.typography.labelSmall, color = CliBeatsAccent)
+                        Slider(
+                            value = volume,
+                            thumb = {
+                                Box(
+                                    Modifier
+                                        .size(width = 4.dp, height = 20.dp)
+                                        .background(CliBeatsAccent, RoundedCornerShape(2.dp)),
+                                )
+                            },
+                            onValueChange = viewModel::setVolume,
+                            modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                            colors =
+                                SliderDefaults.colors(
+                                    thumbColor = CliBeatsAccent,
+                                    activeTrackColor = CliBeatsAccent,
+                                    inactiveTrackColor = CliBeatsBorderInactive,
+                                ),
+                        )
+                        Text(
+                            text = "${(volume * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CliBeatsAccent,
+                        )
+                        Text(
+                            text = "[ EQ ]",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CliBeatsAccent,
+                            modifier =
+                                Modifier
+                                    .padding(start = 12.dp)
+                                    .clickable(onClickLabel = "Open equalizer", onClick = onOpenEqualizer)
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                        )
+                        if (audioOutput != null) {
+                            val activity = LocalContext.current
+                            AudioOutputChip(output = audioOutput, onClick = { viewModel.openOutputSwitcher(activity) })
                         }
                     }
-                    IconButton(onClick = { settleLyrics(!lyricsOpen) }, enabled = track != null) {
-                        val hasLyrics = lyricsState != LyricsState.None && lyricsState != LyricsState.Offline
-                        Icon(
-                            Icons.Outlined.Lyrics,
-                            contentDescription = if (lyricsOpen) "Hide lyrics" else "Show lyrics",
-                            tint =
-                                when {
-                                    lyricsOpen -> CliBeatsAccent
-                                    hasLyrics -> CliBeatsTextSecondary
-                                    else -> CliBeatsTextSecondary.copy(alpha = NO_LYRICS_ALPHA)
-                                },
-                        )
-                    }
-                    IconButton(onClick = onOpenQueue) {
-                        Icon(Icons.AutoMirrored.Outlined.QueueMusic, "Open queue", tint = CliBeatsTextSecondary)
-                    }
-                    IconButton(onClick = { showPlaylistDialog = true }, enabled = track != null) {
-                        Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, "Add to playlist", tint = CliBeatsTextSecondary)
-                    }
-                    IconButton(onClick = viewModel::toggleLike, enabled = track != null) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = if (isLiked) "Remove from Favorites" else "Add to Favorites",
-                            tint = if (isLiked) CliBeatsAccent else CliBeatsTextSecondary,
-                        )
+
+                    // ── Bottom actions: sleep timer · queue · add to playlist · favourite ──
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = layout.bottomRowBottomPadding),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val sleepLabel =
+                            when (val t = sleepTimer) {
+                                SleepTimer.Off -> null
+                                is SleepTimer.Countdown -> "${t.remainingMin}m"
+                                SleepTimer.EndOfTrack -> "end"
+                            }
+                        Row(
+                            modifier = Modifier.clickable { showSleepDialog = true }.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Outlined.Bedtime,
+                                contentDescription = "Sleep timer" + (sleepLabel?.let { ": $it" } ?: ""),
+                                tint = if (sleepLabel != null) CliBeatsAccent else CliBeatsTextSecondary,
+                            )
+                            if (sleepLabel != null) {
+                                Text(
+                                    text = " $sleepLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CliBeatsAccent,
+                                )
+                            }
+                        }
+                        IconButton(onClick = { settleLyrics(!lyricsOpen) }, enabled = track != null) {
+                            val hasLyrics = lyricsState != LyricsState.None && lyricsState != LyricsState.Offline
+                            Icon(
+                                Icons.Outlined.Lyrics,
+                                contentDescription = if (lyricsOpen) "Hide lyrics" else "Show lyrics",
+                                tint =
+                                    when {
+                                        lyricsOpen -> CliBeatsAccent
+                                        hasLyrics -> CliBeatsTextSecondary
+                                        else -> CliBeatsTextSecondary.copy(alpha = NO_LYRICS_ALPHA)
+                                    },
+                            )
+                        }
+                        IconButton(onClick = onOpenQueue) {
+                            Icon(Icons.AutoMirrored.Outlined.QueueMusic, "Open queue", tint = CliBeatsTextSecondary)
+                        }
+                        IconButton(onClick = { showPlaylistDialog = true }, enabled = track != null) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.PlaylistAdd,
+                                contentDescription = "Add to playlist",
+                                tint = CliBeatsTextSecondary,
+                            )
+                        }
+                        IconButton(onClick = viewModel::toggleLike, enabled = track != null) {
+                            Icon(
+                                imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = if (isLiked) "Remove from Favorites" else "Add to Favorites",
+                                tint = if (isLiked) CliBeatsAccent else CliBeatsTextSecondary,
+                            )
+                        }
                     }
                 }
             }
@@ -896,13 +930,14 @@ private fun CompactNowPlaying(
 }
 
 /** repeat · prev · play/pause · next · shuffle, drawn over the waveform with a dark backdrop each. */
-@Suppress("FunctionNaming", "LongMethod")
+@Suppress("FunctionNaming", "LongMethod", "LongParameterList")
 @Composable
 private fun TransportControls(
     state: PlaybackState,
     hint: ButtonHint?,
     viewModel: PlayerViewModel,
     backdropColor: Color,
+    layout: NowPlayingLayout,
     modifier: Modifier = Modifier,
 ) {
     val backdrop = Modifier.controlBackdrop(backdropColor)
@@ -921,18 +956,21 @@ private fun TransportControls(
                 )
             }
         }
-        IconButton(onClick = viewModel::onSkipPreviousClick, modifier = Modifier.size(56.dp).then(backdrop)) {
+        IconButton(
+            onClick = viewModel::onSkipPreviousClick,
+            modifier = Modifier.size(layout.skipButtonSize).then(backdrop),
+        ) {
             Icon(
                 Icons.Outlined.SkipPrevious,
                 contentDescription = "Previous",
                 tint = CliBeatsTextPrimary,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(layout.skipIconSize),
             )
         }
         Box(
             modifier =
                 Modifier
-                    .size(72.dp)
+                    .size(layout.playButtonSize)
                     .background(backdropColor, RoundedCornerShape(8.dp))
                     .border(2.dp, CliBeatsAccent, RoundedCornerShape(8.dp))
                     .clickable(onClick = viewModel::onPlayPauseClick),
@@ -942,11 +980,19 @@ private fun TransportControls(
                 imageVector = if (state.showPause) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                 contentDescription = if (state.showPause) "Pause" else "Play",
                 tint = CliBeatsAccent,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(layout.playIconSize),
             )
         }
-        IconButton(onClick = viewModel::onSkipNextClick, modifier = Modifier.size(56.dp).then(backdrop)) {
-            Icon(Icons.Outlined.SkipNext, "Next", tint = CliBeatsTextPrimary, modifier = Modifier.size(32.dp))
+        IconButton(
+            onClick = viewModel::onSkipNextClick,
+            modifier = Modifier.size(layout.skipButtonSize).then(backdrop),
+        ) {
+            Icon(
+                Icons.Outlined.SkipNext,
+                "Next",
+                tint = CliBeatsTextPrimary,
+                modifier = Modifier.size(layout.skipIconSize),
+            )
         }
         HintedControl(hint = hint?.takeIf { it.target == HintTarget.SHUFFLE }?.text) {
             IconButton(onClick = viewModel::onShuffleClick, modifier = backdrop) {
@@ -1154,13 +1200,3 @@ private val LIGHT_WASH = Triple(0.62f, 0.74f, 0.92f)
 
 private const val LABEL_MIN_SOFTEN = 0.3f
 private const val LABEL_SOFTEN_STEP = 0.05f
-
-/** The waveform (with the controls on it) on the cover view, and smaller while lyrics are open. */
-private val WAVEFORM_FULL_HEIGHT = 176.dp
-private val WAVEFORM_LYRICS_HEIGHT = 124.dp
-
-/** The volume row's height (a slider's touch height). */
-private val VOLUME_ROW_HEIGHT = 48.dp
-
-/** "PLAYING FROM …" plus the playlist line above the cover. */
-private val HEADER_SOURCE_HEIGHT = 64.dp

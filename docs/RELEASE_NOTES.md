@@ -1,3 +1,28 @@
+# CLIBeats v2.15.0 — Release Notes
+
+**Android 8.0+ (API 26+)** · **Download** `CLIBeats-v2.15.0.apk` · **Verify** `SHA256SUMS.txt`
+
+Much faster YouTube Music song loading (under 1 second, down to ~200ms for stream lookup), reliable lyrics translation and pronunciation, a consistent full-width Now Playing album cover across all phone sizes, Battery Saver quality-switch fixes, and smoother album & multi-artist navigation.
+
+## Faster playback & reliability
+
+- **~200ms song stream lookup (under 1s playback):** Switched to a direct single-request stream resolver with a cached session token instead of slow multi-step fallbacks and failing 403 retries. Uncached songs now start in under 1 second, with zero retry flicker or unexpected skips.
+- **Instant starts for upcoming & visible songs:** Preloads the first ~5 seconds (96KB) of upcoming and visible tracks into cache while keeping connections warm, so tapped songs start in ~100ms (automatically paused when Battery Saver is on).
+- **Prioritizes the song you just tapped:** Gives the active track full network priority until audio starts before loading next-track artwork or radio suggestions, and keeps you on the current song if a stream needs a retry instead of skipping away.
+- **Battery Saver quality-switch fix:** Separated cached audio by quality tier so turning Battery Saver off immediately plays High quality instead of reusing cached low-bitrate audio.
+
+## Lyrics, translation & pronunciation
+
+- **Fast, reliable translation & pronunciation:** Uses multiple independent translation endpoints with automatic failover when one is rate-limited, loads translation and pronunciation in parallel so each appears as soon as it is ready (~200–350ms), and includes an offline on-device pronunciation fallback if no translation server is reachable.
+- **Faster online lyrics loading:** Prioritizes fast, live lyrics sources and stops waiting on slow or down backup servers once synced lyrics arrive (~0.5–0.9s instead of up to 9s), and fixes YouTube Music lyrics lookup for library-saved tracks.
+
+## Now Playing & UI
+
+- **Consistent album art across all devices:** Now Playing now adjusts its spacing, waveform height, and button sizing smoothly to each phone's usable screen height (including 3-button navigation bars, smaller displays, and larger font sizes), so the album cover stays big and full-width instead of shrinking on shorter screens.
+- **Improved song menu:** Fixed bottom spacing on Android 15 edge-to-edge screens, always shows **View album**, and lets you pick either all artists together or any individual artist from **View artist** on collaborations.
+
+---
+
 # CLIBeats v2.14.0 — Release Notes
 
 **Android 8.0+ (API 26+)** · **Download** `CLIBeats-v2.14.0.apk` · **Verify** `SHA256SUMS.txt`

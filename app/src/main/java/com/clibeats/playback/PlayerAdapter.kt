@@ -101,6 +101,7 @@ class PlayerAdapter
 
         private var consecutiveFailures = 0
         private var retriedMediaId: String? = null
+        private var retryAttemptCount = 0
         private var tickerJob: Job? = null
 
         /** Song id -> downloaded file path, kept in step with the downloads table. */
@@ -126,6 +127,7 @@ class PlayerAdapter
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         if (isPlaying) {
                             DiagnosticLogger.logMediaPlaying("player")
+                            DiagnosticLogger.logFirstAudio(player.currentMediaItem?.mediaId)
                             startPositionTicker()
                         } else {
                             stopPositionTicker()
@@ -165,7 +167,10 @@ class PlayerAdapter
                         mediaItem: MediaItem?,
                         reason: Int,
                     ) {
-                        retriedMediaId = null
+                        if (mediaItem?.mediaId != retriedMediaId) {
+                            retriedMediaId = null
+                            retryAttemptCount = 0
+                        }
                         updateWakeMode()
                         updateState()
                     }
@@ -417,14 +422,9 @@ class PlayerAdapter
         private fun skipAfterError() {
             val title = queueController.getOrNull(player.currentMediaItemIndex)?.title ?: "this song"
             consecutiveFailures++
-            if (player.playWhenReady && player.hasNextMediaItem() && consecutiveFailures < MAX_CONSECUTIVE_FAILURES) {
-                _messages.tryEmit("Couldn't play \"$title\" — skipped")
-                player.seekToNextMediaItem()
-                player.prepare()
-                player.play()
-            } else {
-                _messages.tryEmit("Couldn't play \"$title\"")
-            }
+            // Stay on the current song instead of skipping away to a different track; allow immediate retry on tap.
+            retryAttemptCount = 0
+            _messages.tryEmit("Couldn't play \"$title\" — tap play to retry")
         }
 
         private fun retryAfterStreamError(error: PlaybackException): Boolean =
@@ -432,23 +432,66 @@ class PlayerAdapter
                 val retryable = PlayerMediaBridge.isRetryableError(error)
                 val index = player.currentMediaItemIndex
                 val track = queueController.getOrNull(index)
-                if (!retryable || track == null || retriedMediaId == track.id) return@synchronized false
-                retriedMediaId = track.id
-                streamResolver.invalidate(track.providerId, track.id)
-                if (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
-                    streamResolver.preferFallback(track.providerId, track.id)
+                if (!retryable || track == null) return@synchronized false
+                if (retriedMediaId != track.id) {
+                    retriedMediaId = track.id
+                    retryAttemptCount = 0
                 }
+                if (retryAttemptCount >= MAX_TRACK_RETRIES) return@synchronized false
+                retryAttemptCount++
+
+                val isLocal = track.providerId == "local"
                 val position = player.currentPosition.coerceAtLeast(0L)
+                val playWhenReady = player.playWhenReady
+
+                // Final retry (or unreadable local file): rescue via alternate YouTube Music stream directly.
+                if (isLocal || retryAttemptCount >= MAX_TRACK_RETRIES) {
+                    rescueWithMetadataFallback(track, index, position, playWhenReady)
+                    return@synchronized true
+                }
+
+                // Retry 1: try fresh PRIMARY MP4/AAC (~200ms);
+                // Retry 2: drop PRIMARY and use NewPipe / PO-token fallback.
+                if (retryAttemptCount == 1) {
+                    streamResolver.preferAlternateFormat(track.providerId, track.id)
+                } else {
+                    streamResolver.invalidate(track.providerId, track.id)
+                    if (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
+                        streamResolver.preferFallback(track.providerId, track.id)
+                    }
+                }
                 val fresh = track.copy(streamUrl = track.streamUrl?.takeUnless { it.startsWith("http") })
                 queueController.replaceTrackAt(index, fresh)
                 player.replaceMediaItem(index, fresh.toMediaItem())
                 // Keep playing only if it was playing: an error while paused must not start the music.
-                val playWhenReady = player.playWhenReady
                 player.seekTo(index, position)
                 player.prepare()
                 player.playWhenReady = playWhenReady
                 true
             }
+
+        private fun rescueWithMetadataFallback(
+            track: Track,
+            index: Int,
+            position: Long,
+            playWhenReady: Boolean,
+        ) {
+            scope.launch {
+                val fallbackUrl = withContext(Dispatchers.IO) { streamResolver.resolveFallbackByMetadata(track) }
+                if (fallbackUrl != null && queueController.getOrNull(index)?.id == track.id) {
+                    val rescued = track.copy(streamUrl = fallbackUrl)
+                    queueController.replaceTrackAt(index, rescued)
+                    // Pass fallbackUrl directly so PlayerMediaBridge doesn't discard expire= URLs.
+                    player.replaceMediaItem(index, PlayerMediaBridge.buildMediaItem(rescued, null, fallbackUrl))
+                    player.seekTo(index, position)
+                    player.prepare()
+                    player.playWhenReady = playWhenReady
+                } else {
+                    skipAfterError()
+                    updateState()
+                }
+            }
+        }
 
         private fun Track.toMediaItem(): MediaItem = PlayerMediaBridge.buildMediaItem(this, downloadedFiles[id])
 
@@ -456,7 +499,7 @@ class PlayerAdapter
             private const val POLL_INTERVAL_MS = 500L
             private const val FULLY_BUFFERED_PCT = 99
             private const val MESSAGE_BUFFER = 4
-            private const val MAX_CONSECUTIVE_FAILURES = 5
+            private const val MAX_TRACK_RETRIES = 3
 
             fun codecLabel(mime: String): String = TrackFormatResolver.codecLabel(mime)
 
