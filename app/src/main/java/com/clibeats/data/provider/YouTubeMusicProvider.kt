@@ -7,6 +7,7 @@
     "CyclomaticComplexMethod",
     "TooManyFunctions",
     "LongParameterList",
+    "LargeClass",
 )
 
 package com.clibeats.data.provider
@@ -50,6 +51,7 @@ import com.clibeats.domain.provider.ProviderResult
 import com.clibeats.util.DiagnosticLogger
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -68,6 +70,9 @@ class YouTubeMusicProvider
     ) : MusicProvider {
         override val providerId: String = "youtube_music"
         override val displayName: String = "YouTube Music"
+
+        /** Tracks whose fast-path stream just returned HTTP 403, so the immediate retry tries secondary resolvers. */
+        private val bypassFastPathOnce = ConcurrentHashMap.newKeySet<String>()
 
         override suspend fun search(
             query: String,
@@ -251,9 +256,10 @@ class YouTubeMusicProvider
                 return ProviderResult.Success(cached.url)
             }
 
-            // 2. Fast path: direct InnerTube call with ANDROID_MUSIC (no PO token, 1.2s budget)
+            // 2. Fast path: direct InnerTube call with PRIMARY (IOS 20.x, no PO token, 2.5s budget)
+            val skipFastPath = retry || bypassFastPathOnce.remove(rawId)
             val fast =
-                if (retry) {
+                if (skipFastPath) {
                     null
                 } else {
                     resolveWithInnerTube(
@@ -348,12 +354,14 @@ class YouTubeMusicProvider
                         val requestResult =
                             runCatching {
                                 api.player(
-                                    PlayerRequest.forClient(
-                                        videoId = rawId,
-                                        config = clientConfig,
-                                        poToken = poTokenResult?.poToken,
-                                        visitorData = poTokenResult?.visitorData,
-                                    ),
+                                    body =
+                                        PlayerRequest.forClient(
+                                            videoId = rawId,
+                                            config = clientConfig,
+                                            poToken = poTokenResult?.poToken,
+                                            visitorData = poTokenResult?.visitorData,
+                                        ),
+                                    userAgent = clientConfig.userAgent,
                                 )
                             }
                         val playerResp = requestResult.getOrNull()
@@ -410,6 +418,7 @@ class YouTubeMusicProvider
 
         fun invalidateCache(trackId: String) {
             val rawId = ProviderId.rawSourceId(providerId, trackId)
+            bypassFastPathOnce.add(rawId)
             streamCacheManager.invalidate(providerId, rawId)
         }
 
@@ -457,6 +466,6 @@ private fun recordStreamSuccess(
 }
 
 private const val BITS_PER_KBIT = 1000
-private const val FAST_PATH_TIMEOUT_MS = 1_200L
+private const val FAST_PATH_TIMEOUT_MS = 2_500L
 private const val MAX_RADIO_PAGES = 4
 private const val FULL_PATH_TIMEOUT_MS = 20_000L
