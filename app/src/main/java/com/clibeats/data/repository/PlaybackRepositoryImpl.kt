@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -105,6 +106,16 @@ class PlaybackRepositoryImpl
                     .collectLatest { current ->
                         if (current == null) return@collectLatest
                         rememberPlayed(current)
+                        // Let the active track win 100% of network/CPU bandwidth until audio actually starts
+                        // before firing next-track prefetch, 1080px artwork loads, and radio autoplay calls.
+                        if (playerAdapter.playbackState.value.bufferingToPlay) {
+                            withTimeoutOrNull(PLAYBACK_START_PRIORITY_MS) {
+                                playerAdapter.playbackState.first {
+                                    !it.bufferingToPlay || it.isPlaying || it.currentTrack?.id != current.id
+                                }
+                            }
+                        }
+                        if (playerAdapter.playbackState.value.currentTrack?.id != current.id) return@collectLatest
                         runCatching { historyRepository.recordPlay(current.id, current.providerId) }
                         prefetchAfter(current)
                         radioAutoplay.checkAutoplay(current, playerAdapter)
@@ -123,19 +134,19 @@ class PlaybackRepositoryImpl
         override fun playTrack(track: Track) {
             val traceId = DiagnosticLogger.generateTraceId()
             DiagnosticLogger.logTrackSelected(traceId, track.id, track.title)
-            repositoryScope.launch(Dispatchers.Main) { playerAdapter.playTrack(track) }
+            repositoryScope.launch(Dispatchers.Main.immediate) { playerAdapter.playTrack(track) }
         }
 
         override fun addToQueue(track: Track) {
             val traceId = DiagnosticLogger.generateTraceId()
             DiagnosticLogger.logTrackSelected(traceId, track.id, track.title)
-            repositoryScope.launch(Dispatchers.Main) { playerAdapter.addToQueue(track) }
+            repositoryScope.launch(Dispatchers.Main.immediate) { playerAdapter.addToQueue(track) }
         }
 
         override fun playNext(track: Track) {
             val traceId = DiagnosticLogger.generateTraceId()
             DiagnosticLogger.logTrackSelected(traceId, track.id, track.title)
-            repositoryScope.launch(Dispatchers.Main) { playerAdapter.playNext(track) }
+            repositoryScope.launch(Dispatchers.Main.immediate) { playerAdapter.playNext(track) }
         }
 
         override fun setQueue(
@@ -156,7 +167,7 @@ class PlaybackRepositoryImpl
         ) {
             if (tracks.isEmpty()) return
             val traceId = DiagnosticLogger.generateTraceId()
-            repositoryScope.launch(Dispatchers.Main) {
+            repositoryScope.launch(Dispatchers.Main.immediate) {
                 val targetIndex = startIndex.coerceIn(tracks.indices)
                 DiagnosticLogger.logTrackSelected(traceId, tracks[targetIndex].id, tracks[targetIndex].title)
                 playerAdapter.setQueue(tracks, targetIndex, source)
@@ -251,12 +262,9 @@ class PlaybackRepositoryImpl
             val interactive = powerManager?.isInteractive != false
             // With screen off, warm only the next 1 stream URL and skip 1080px artwork downloads.
             val count = if (interactive) PREFETCH_COUNT else 1
-            queue.drop(idx + 1).take(count).forEach { next ->
-                if (interactive) prefetchArtwork(next)
-                if (next.streamUrl.isNullOrBlank() || next.streamUrl.contains("expire")) {
-                    runCatching { streamResolver.resolve(next) }
-                }
-            }
+            val upcoming = queue.drop(idx + 1).take(count)
+            if (interactive) upcoming.forEach(::prefetchArtwork)
+            streamResolver.warmTracks(upcoming, count = count, prebufferCount = if (interactive) 1 else 0)
         }
 
         private suspend fun rememberPlayed(current: Track) {
@@ -297,6 +305,7 @@ class PlaybackRepositoryImpl
 
         private companion object {
             const val PREFETCH_COUNT = 2
+            const val PLAYBACK_START_PRIORITY_MS = 1_500L
             const val HISTORY_LIMIT = 100
             const val RESTART_THRESHOLD_MS = 3_000L
             const val LOCAL_PROVIDER = "local"

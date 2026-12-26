@@ -35,7 +35,7 @@ import javax.inject.Inject
 private const val DEBOUNCE_MS = 300L
 private const val MIN_QUERY_LENGTH = 2
 private const val LOCAL_ID = "local"
-private const val WARM_TRACKS_COUNT = 3
+private const val WARM_TRACKS_COUNT = 8
 
 @HiltViewModel
 class SearchViewModel
@@ -77,21 +77,23 @@ class SearchViewModel
             }
         }
 
+        /** Cached autoplay toggle so tapping a result starts playback on the same frame without DataStore I/O. */
+        private val autoplayEnabled: StateFlow<Boolean> =
+            appPreferences.autoplayEnabled
+                .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
         /** Plays the tapped result with the rest of the results queued after it. */
         fun onPlay(
             tracks: List<Track>,
             index: Int,
         ) {
-            viewModelScope.launch {
-                appPreferences.addRecentSearchTrack(tracks[index])
-                // Autoplay on: the song starts a fresh radio of related songs, in its own language and style,
-                // instead of keeping the old radio. Autoplay off: the other results play after it.
-                if (appPreferences.autoplayEnabled.first()) {
-                    playbackRepository.playFrom(listOf(tracks[index]), 0, SOURCE)
-                } else {
-                    playbackRepository.playFrom(tracks, index, SOURCE)
-                }
+            val picked = tracks[index]
+            if (autoplayEnabled.value) {
+                playbackRepository.playFrom(listOf(picked), 0, SOURCE)
+            } else {
+                playbackRepository.playFrom(tracks, index, SOURCE)
             }
+            viewModelScope.launch { appPreferences.addRecentSearchTrack(picked) }
         }
 
         val activeProviderName: StateFlow<String> =
@@ -153,6 +155,18 @@ class SearchViewModel
         val recentSearches: StateFlow<List<Track>> =
             appPreferences.recentSearchTracks
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+        init {
+            if (streamResolver != null) {
+                viewModelScope.launch {
+                    recentSearches.collect { recent ->
+                        if (recent.isNotEmpty()) {
+                            streamResolver.warmTracks(recent, WARM_RECENT_COUNT)
+                        }
+                    }
+                }
+            }
+        }
 
         fun clearRecentSearches() {
             viewModelScope.launch { appPreferences.clearRecentSearchTracks() }
@@ -222,6 +236,9 @@ class SearchViewModel
                         } else {
                             OpenedCollection(item, tracks = page.second, title = page.first.ifBlank { item.title })
                         }
+                    if (page != null && page.second.isNotEmpty()) {
+                        streamResolver?.warmTracks(page.second, WARM_RECENT_COUNT)
+                    }
                 }
         }
 
@@ -256,5 +273,6 @@ class SearchViewModel
         private companion object {
             const val SOURCE = "Search"
             const val YOUTUBE_MUSIC_ID = "youtube_music"
+            const val WARM_RECENT_COUNT = 5
         }
     }

@@ -151,17 +151,19 @@ class HomeViewModel
             }
         }
 
+        private val autoplayEnabled: StateFlow<Boolean> =
+            appPreferences.autoplayEnabled
+                .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
         fun playFromList(
             tracks: List<Track>,
             index: Int,
         ) {
             val repo = playbackRepository ?: return
-            viewModelScope.launch {
-                if (appPreferences.autoplayEnabled.first()) {
-                    repo.playFrom(listOf(tracks[index]), 0, "Home")
-                } else {
-                    repo.playFrom(tracks, index, "Home")
-                }
+            if (autoplayEnabled.value) {
+                repo.playFrom(listOf(tracks[index]), 0, "Home")
+            } else {
+                repo.playFrom(tracks, index, "Home")
             }
         }
 
@@ -241,6 +243,15 @@ class HomeViewModel
         }
 
         init {
+            if (streamResolver != null && historyRepository != null) {
+                viewModelScope.launch {
+                    recentlyPlayed.collect { recent ->
+                        if (recent.isNotEmpty()) {
+                            streamResolver.warmTracks(recent, RECENT_SHOWN)
+                        }
+                    }
+                }
+            }
             localHomeRepository?.let { repo ->
                 viewModelScope.launch {
                     repo.onlineClears.drop(1).collect {

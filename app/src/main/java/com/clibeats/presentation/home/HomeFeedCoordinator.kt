@@ -212,6 +212,9 @@ internal class HomeFeedCoordinator(
                             } else {
                                 OpenedCollection(item, tracks = page.second, title = page.first.ifBlank { item.title })
                             }
+                        if (page != null && page.second.isNotEmpty()) {
+                            streamResolver?.warmTracks(page.second, WARM_COLLECTION_COUNT)
+                        }
                     }
             }
         }
@@ -262,7 +265,16 @@ internal class HomeFeedCoordinator(
                 if (params == null && result.moods.isNotEmpty()) _moods.value = result.moods
                 feedCache[key] = result
                 _feed.value = FeedState.Loaded(result)
-                streamResolver?.warmTracks(result.shelves.first().songs, WARM_TRACKS_COUNT)
+                // Warm top tracks across the first several shelves (including On repeat / Listen again)
+                // so tapping any visible card on Home plays in < 300ms.
+                val toWarm =
+                    result.shelves
+                        .filter { it.songs.isNotEmpty() }
+                        .take(WARM_SHELVES_COUNT)
+                        .flatMap { it.songs.take(WARM_PER_SHELF_COUNT) }
+                if (toWarm.isNotEmpty()) {
+                    streamResolver?.warmTracks(toWarm, WARM_HOME_TRACKS_COUNT)
+                }
             }
             keepShown -> Unit
             params != null -> _feed.value = FeedState.MoodFailed
@@ -320,7 +332,11 @@ internal class HomeFeedCoordinator(
         private const val TRENDING_RETRIES = 2
         private const val RETRY_DELAY_MS = 1_500L
         private const val NETWORK_WAIT_MS = 15_000L
-        private const val WARM_TRACKS_COUNT = 3
+        private const val WARM_TRACKS_COUNT = 5
+        private const val WARM_SHELVES_COUNT = 4
+        private const val WARM_PER_SHELF_COUNT = 2
+        private const val WARM_HOME_TRACKS_COUNT = 8
+        private const val WARM_COLLECTION_COUNT = 5
         private const val LOCAL_ID = "local"
         private const val YOUTUBE_ID = "youtube_music"
     }
