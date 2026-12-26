@@ -14,6 +14,8 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -23,8 +25,12 @@ import javax.inject.Named
 import javax.inject.Singleton
 
 private const val INNERTUBE_BASE_URL = "https://music.youtube.com/youtubei/v1/"
-private const val READ_TIMEOUT_SECONDS = 20L
-private const val CONNECT_TIMEOUT_SECONDS = 15L
+private const val READ_TIMEOUT_SECONDS = 15L
+private const val CONNECT_TIMEOUT_SECONDS = 10L
+private const val MAX_IDLE_CONNECTIONS = 10
+private const val KEEP_ALIVE_MINUTES = 5L
+private const val MAX_REQUESTS = 64
+private const val MAX_REQUESTS_PER_HOST = 16
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -40,8 +46,15 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient {
+        val dispatcher =
+            Dispatcher().apply {
+                maxRequests = MAX_REQUESTS
+                maxRequestsPerHost = MAX_REQUESTS_PER_HOST
+            }
         val builder =
             OkHttpClient.Builder()
+                .dispatcher(dispatcher)
+                .connectionPool(ConnectionPool(MAX_IDLE_CONNECTIONS, KEEP_ALIVE_MINUTES, TimeUnit.MINUTES))
                 .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
 
@@ -62,12 +75,20 @@ object NetworkModule {
     @Provides
     @Singleton
     @Named(INNERTUBE_OKHTTP_QUALIFIER)
-    fun provideInnerTubeOkHttpClient(innerTubeHeaderInterceptor: InnerTubeHeaderInterceptor): OkHttpClient =
-        OkHttpClient.Builder()
+    fun provideInnerTubeOkHttpClient(innerTubeHeaderInterceptor: InnerTubeHeaderInterceptor): OkHttpClient {
+        val dispatcher =
+            Dispatcher().apply {
+                maxRequests = MAX_REQUESTS
+                maxRequestsPerHost = MAX_REQUESTS_PER_HOST
+            }
+        return OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(ConnectionPool(MAX_IDLE_CONNECTIONS, KEEP_ALIVE_MINUTES, TimeUnit.MINUTES))
             .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .addInterceptor(innerTubeHeaderInterceptor)
             .build()
+    }
 
     @Provides
     @Singleton

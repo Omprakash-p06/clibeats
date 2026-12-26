@@ -118,6 +118,7 @@ class NewPipeExtractorResolver
                         itag = selectedStream.itag,
                         host = uriHost,
                         expiresAtMs = expiresAtMs,
+                        userAgent = VisionOsStreamResolver.currentUserAgent(),
                     )
                 } catch (e: Exception) {
                     DiagnosticLogger.logPlayerResponse(traceId, "NEWPIPE_EXTRACTOR", "ERROR: ${e.message}")
