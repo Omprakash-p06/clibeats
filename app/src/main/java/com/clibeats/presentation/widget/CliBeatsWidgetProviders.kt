@@ -18,6 +18,9 @@ class CliBeatsKvaesitsoCompactWidgetProvider : CliBeatsWidgetProvider()
 
 class CliBeatsKvaesitsoLargeWidgetProvider : CliBeatsWidgetProvider()
 
+/** Ultra-low-power OLED Battery Saver widget: strictly event-driven, zero periodic/waveform/lyric updates. */
+class CliBeatsEcoWidgetProvider : CliBeatsWidgetProvider()
+
 object CliBeatsWidgetComponents {
     private val kvaesitsoProviderNames =
         setOf(
@@ -26,7 +29,9 @@ object CliBeatsWidgetComponents {
             CliBeatsKvaesitsoLargeWidgetProvider::class.java.name,
         )
 
-    fun all(context: Context): List<ComponentName> =
+    fun eco(context: Context): ComponentName = ComponentName(context, CliBeatsEcoWidgetProvider::class.java)
+
+    fun standard(context: Context): List<ComponentName> =
         listOf(
             ComponentName(context, CliBeatsWidgetProvider::class.java),
             ComponentName(context, CliBeatsMiniWidgetProvider::class.java),
@@ -37,6 +42,8 @@ object CliBeatsWidgetComponents {
             ComponentName(context, CliBeatsKvaesitsoCompactWidgetProvider::class.java),
             ComponentName(context, CliBeatsKvaesitsoLargeWidgetProvider::class.java),
         )
+
+    fun all(context: Context): List<ComponentName> = standard(context) + eco(context)
 
     internal fun isKvaesitso(
         context: Context,

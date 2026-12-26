@@ -75,19 +75,26 @@ open class CliBeatsWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        val cached = WidgetSnapshotStore.load(context)
-        // A placeholder until the coordinator supplies the cover: render the real glass treatment so
-        // the card never shows the frosted wash and then swap.
-        val fallbackAssets = WidgetBackdropRenderer.render(artwork = null, snapshot = cached)
-        appWidgetIds.forEach { id ->
-            val options = appWidgetManager.getAppWidgetOptions(id)
-            val views = CliBeatsWidgetRenderer.buildResponsive(context, cached, fallbackAssets, options, id)
-            appWidgetManager.updateAppWidget(id, views)
+        val coordinator = runCatching { widgetEntryPoint(context).widgetUpdateCoordinator() }.getOrNull()
+        if (coordinator == null || !coordinator.hasCachedSnapshot()) {
+            val cached = WidgetSnapshotStore.load(context)
+            if (this is CliBeatsEcoWidgetProvider) {
+                appWidgetIds.forEach { id ->
+                    val views = WidgetEcoRenderer.build(context, cached, framedArtwork = null)
+                    appWidgetManager.updateAppWidget(id, views)
+                }
+            } else {
+                // A placeholder until the coordinator supplies the cover: render the real glass treatment so
+                // the card never shows the frosted wash and then swap.
+                val fallbackAssets = WidgetBackdropRenderer.render(artwork = null, snapshot = cached)
+                appWidgetIds.forEach { id ->
+                    val options = appWidgetManager.getAppWidgetOptions(id)
+                    val views = CliBeatsWidgetRenderer.buildResponsive(context, cached, fallbackAssets, options, id)
+                    appWidgetManager.updateAppWidget(id, views)
+                }
+            }
         }
-
-        runCatching {
-            widgetEntryPoint(context).widgetUpdateCoordinator().requestImmediateRefresh()
-        }
+        coordinator?.requestImmediateRefresh()
     }
 
     override fun onAppWidgetOptionsChanged(
