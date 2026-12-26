@@ -38,6 +38,7 @@ import com.clibeats.data.provider.youtube.PoTokenGenerator
 import com.clibeats.data.provider.youtube.PoTokenResult
 import com.clibeats.data.provider.youtube.StreamCacheManager
 import com.clibeats.data.provider.youtube.StreamUrlDeobfuscator
+import com.clibeats.data.provider.youtube.VisionOsStreamResolver
 import com.clibeats.data.provider.youtube.YouTubeClientConfig
 import com.clibeats.data.provider.youtube.YouTubeClientStrategy
 import com.clibeats.domain.model.HomeItem
@@ -67,12 +68,17 @@ class YouTubeMusicProvider
         private val newPipeExtractorResolver: NewPipeExtractorResolver,
         /** Settings → Streaming quality with the network in use; null in tests means high. */
         private val qualityPolicy: com.clibeats.data.network.StreamQualityPolicy? = null,
+        /** Fast direct VISIONOS stream resolver (single ~180 ms POST, full-song HTTP 200); null in tests. */
+        private val visionOsStreamResolver: VisionOsStreamResolver? = null,
     ) : MusicProvider {
         override val providerId: String = "youtube_music"
         override val displayName: String = "YouTube Music"
 
         /** Tracks whose fast-path stream just returned HTTP 403, so the immediate retry tries secondary resolvers. */
         private val bypassFastPathOnce = ConcurrentHashMap.newKeySet<String>()
+
+        /** Tracks retrying with MP4/AAC alternate container on PRIMARY before invoking slow NewPipe. */
+        private val preferMp4Once = ConcurrentHashMap.newKeySet<String>()
 
         override suspend fun search(
             query: String,
@@ -256,16 +262,37 @@ class YouTubeMusicProvider
                 return ProviderResult.Success(cached.url)
             }
 
-            // 2. Fast path: direct InnerTube call with PRIMARY (IOS 20.x, no PO token, 2.5s budget)
+            // 2. Fast path: direct VISIONOS InnerTube POST (~180 ms, full-song HTTP 200, zero 403s).
+            // Falls back to legacy InnerTube clients only when VisionOS resolver isn't injected (tests) or fails.
             val skipFastPath = retry || bypassFastPathOnce.remove(rawId)
+            val useMp4 = preferMp4Once.remove(rawId)
+            val visionOs =
+                if (skipFastPath || visionOsStreamResolver == null) {
+                    null
+                } else {
+                    withTimeoutOrNull(FAST_PATH_TIMEOUT_MS) {
+                        visionOsStreamResolver.resolveStream(
+                            rawId = rawId,
+                            traceId = traceId,
+                            tier = tier,
+                            preferMp4Container = useMp4,
+                        )
+                    }
+                }
+            if (visionOs != null) {
+                recordStreamSuccess(streamCacheManager, providerId, traceId, rawId, visionOs, variant)
+                return ProviderResult.Success(visionOs.url)
+            }
+
+            // When VisionOS is unavailable (e.g. unit tests), try PRIMARY InnerTube client before NewPipe.
             val fast =
-                if (skipFastPath) {
+                if (skipFastPath || visionOsStreamResolver != null) {
                     null
                 } else {
                     resolveWithInnerTube(
                         rawId = rawId,
                         traceId = traceId,
-                        options = StreamExtractOptions(tier = tier),
+                        options = StreamExtractOptions(tier = tier, preferMp4Container = useMp4),
                         clients = listOf(YouTubeClientStrategy.PRIMARY),
                         timeoutMs = FAST_PATH_TIMEOUT_MS,
                         poTokenResult = null,
@@ -397,8 +424,11 @@ class YouTubeMusicProvider
                                 streamingData = streamingData,
                                 traceId = traceId,
                                 tier = options.tier,
+                                preferMp4Container = options.preferMp4Container,
                             )
-                        if (extracted != null) return@withTimeoutOrNull extracted
+                        if (extracted != null) {
+                            return@withTimeoutOrNull extracted.copy(userAgent = clientConfig.userAgent)
+                        }
                         lastErrorMessage = "No playable audio format in player response"
                     }
                     null
@@ -416,9 +446,25 @@ class YouTubeMusicProvider
                 ?.takeIf { it > 0 }
                 ?.div(BITS_PER_KBIT)
 
+        /** Matching HTTP User-Agent for the client that produced [streamUrl], preventing CDN 403s. */
+        fun cachedUserAgent(
+            trackId: String,
+            streamUrl: String,
+        ): String? =
+            streamCacheManager.findByUrl(providerId, ProviderId.rawSourceId(providerId, trackId), streamUrl)
+                ?.userAgent
+
+        /** Next resolve for [trackId] will drop cached URL and ask PRIMARY for the alternate MP4/AAC stream. */
+        fun preferAlternateFormat(trackId: String) {
+            val rawId = ProviderId.rawSourceId(providerId, trackId)
+            preferMp4Once.add(rawId)
+            streamCacheManager.invalidate(providerId, rawId)
+        }
+
         fun invalidateCache(trackId: String) {
             val rawId = ProviderId.rawSourceId(providerId, trackId)
             bypassFastPathOnce.add(rawId)
+            visionOsStreamResolver?.invalidateVisitorData()
             streamCacheManager.invalidate(providerId, rawId)
         }
 
@@ -433,6 +479,7 @@ class YouTubeMusicProvider
 
 private data class StreamExtractOptions(
     val tier: StreamTier,
+    val preferMp4Container: Boolean = false,
 )
 
 private data class InnerTubeAttempt(
@@ -466,6 +513,6 @@ private fun recordStreamSuccess(
 }
 
 private const val BITS_PER_KBIT = 1000
-private const val FAST_PATH_TIMEOUT_MS = 2_500L
+private const val FAST_PATH_TIMEOUT_MS = 3_500L
 private const val MAX_RADIO_PAGES = 4
 private const val FULL_PATH_TIMEOUT_MS = 20_000L

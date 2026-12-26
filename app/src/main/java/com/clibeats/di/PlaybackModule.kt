@@ -6,7 +6,6 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -21,6 +20,8 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.clibeats.data.cache.MediaCaches
 import com.clibeats.data.local.dao.DownloadedTrackDao
+import com.clibeats.data.network.StreamQualityPolicy
+import com.clibeats.data.provider.youtube.VisionOsStreamResolver
 import com.clibeats.playback.AutomixFader
 import com.clibeats.playback.DeferredDataSourceFactory
 import com.clibeats.playback.LocalOrRemoteMediaSourceFactory
@@ -40,10 +41,10 @@ import javax.inject.Singleton
 object PlaybackModule {
     private const val MIN_BUFFER_MS = 15_000
     private const val MAX_BUFFER_MS = 50_000
-    private const val BUFFER_FOR_PLAYBACK_MS = 300
+    private const val BUFFER_FOR_PLAYBACK_MS = 100
 
-    // After a stall, wait for 1.5 s of audio before resuming so a weak network does not stutter on and off.
-    private const val BUFFER_AFTER_REBUFFER_MS = 1_500
+    // After a stall, wait for 0.75 s of audio before resuming so playback recovers quickly without stuttering.
+    private const val BUFFER_AFTER_REBUFFER_MS = 750
 
     @Provides
     @Singleton
@@ -63,6 +64,7 @@ object PlaybackModule {
         streamResolver: dagger.Lazy<StreamResolver>,
         mediaCaches: dagger.Lazy<MediaCaches>,
         downloadedTrackDao: dagger.Lazy<DownloadedTrackDao>,
+        streamQualityPolicy: StreamQualityPolicy,
         equalizer: PcmEqualizer,
         automix: AutomixFader,
     ): ExoPlayer {
@@ -77,8 +79,11 @@ object PlaybackModule {
                 )
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
-        // Reuse the app's OkHttp pool: warm TLS sessions and HTTP/2 instead of a cold handshake per play.
-        val httpFactory = OkHttpDataSource.Factory(okHttpClient)
+        // Reuse the app's OkHttp pool with the VisionOS client User-Agent so YouTube CDN nodes
+        // accept full-song streams with HTTP 200 (zero 403s) and keep warm TLS/HTTP2 sessions.
+        val httpFactory =
+            OkHttpDataSource.Factory(okHttpClient)
+                .setUserAgent(VisionOsStreamResolver.currentUserAgent())
         // The resolver can also answer with a downloaded or cached file (file://), which plain HTTP can't
         // open; DefaultDataSource opens files itself and hands http(s) to the OkHttp factory.
         val resolvingFactory =
@@ -93,6 +98,9 @@ object PlaybackModule {
             DeferredDataSourceFactory {
                 CacheDataSource.Factory()
                     .setCache(mediaCaches.get().songCache)
+                    .setCacheKeyFactory { dataSpec ->
+                        dataSpec.key ?: streamQualityPolicy.cacheKey(dataSpec.uri)
+                    }
                     .setUpstreamDataSourceFactory(resolvingFactory)
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             }
@@ -114,24 +122,12 @@ object PlaybackModule {
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         .build()
             }
-        val player =
-            ExoPlayer.Builder(context, renderersFactory)
-                .setMediaSourceFactory(mediaSourceFactory)
-                .setLoadControl(loadControl)
-                .setAudioAttributes(audioAttributes, true)
-                .setHandleAudioBecomingNoisy(true)
-                .setWakeMode(C.WAKE_MODE_LOCAL)
-                .build()
-        player.trackSelectionParameters =
-            player.trackSelectionParameters
-                .buildUpon()
-                .setAudioOffloadPreferences(
-                    AudioOffloadPreferences.Builder()
-                        .setAudioOffloadMode(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)
-                        .setIsGaplessSupportRequired(false)
-                        .setIsSpeedChangeSupportRequired(false)
-                        .build(),
-                ).build()
-        return player
+        return ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
     }
 }

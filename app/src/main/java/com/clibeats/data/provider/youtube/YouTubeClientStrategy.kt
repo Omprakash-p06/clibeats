@@ -28,9 +28,9 @@ object YouTubeClientStrategy {
         YouTubeClientConfig(
             name = "ANDROID_VR",
             clientName = "ANDROID_VR",
-            clientVersion = "1.60.19",
+            clientVersion = "1.65.10",
             userAgent =
-                "com.google.android.apps.youtube.vr.oculus/1.60.19 " +
+                "com.google.android.apps.youtube.vr.oculus/1.65.10 " +
                     "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             osName = "Android",
             osVersion = "12L",
