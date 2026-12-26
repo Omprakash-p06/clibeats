@@ -11,6 +11,7 @@ import com.clibeats.domain.repository.PlaybackRepository
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -37,6 +38,7 @@ class SearchViewModelTest {
     private lateinit var appPreferences: AppPreferences
     private lateinit var playbackRepository: PlaybackRepository
     private lateinit var viewModel: SearchViewModel
+    private val autoplayEnabledFlow = MutableStateFlow(true)
 
     @Before
     fun setUp() {
@@ -45,13 +47,14 @@ class SearchViewModelTest {
         providerRegistry = mock()
         appPreferences = mock()
         playbackRepository = mock()
+        autoplayEnabledFlow.value = true
 
         whenever(providerRegistry.getProvider(any())).thenReturn(musicProvider)
         whenever(providerRegistry.defaultProvider()).thenReturn(musicProvider)
         whenever(providerRegistry.providers).thenReturn(listOf(musicProvider))
         whenever(appPreferences.activeProviderId).thenReturn(flowOf("audius"))
         whenever(appPreferences.autoQueueRelated).thenReturn(flowOf(false))
-        whenever(appPreferences.autoplayEnabled).thenReturn(flowOf(true))
+        whenever(appPreferences.autoplayEnabled).thenReturn(autoplayEnabledFlow)
 
         viewModel = SearchViewModel(providerRegistry, appPreferences, playbackRepository)
     }
@@ -170,7 +173,8 @@ class SearchViewModelTest {
     @Test
     fun `onPlay queues the other results after the tapped track when autoplay is off`() =
         runTest {
-            whenever(appPreferences.autoplayEnabled).thenReturn(flowOf(false))
+            autoplayEnabledFlow.value = false
+            testDispatcher.scheduler.advanceUntilIdle()
             val t1 = Track("1", "Song 1", "Artist", "Album", 180_000L, null, null, "youtube_music")
             val t2 = Track("2", "Song 2", "Artist", "Album", 180_000L, null, null, "youtube_music")
             viewModel.onPlay(listOf(t1, t2), 1)

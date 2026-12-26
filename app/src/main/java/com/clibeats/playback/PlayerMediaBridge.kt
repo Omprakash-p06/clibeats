@@ -24,11 +24,13 @@ internal object PlayerMediaBridge {
     fun buildMediaItem(
         track: Track,
         downloadedPath: String?,
+        directStreamUrl: String? = null,
     ): MediaItem {
-        val direct = track.streamUrl?.takeIf { it.isNotBlank() && !it.contains("expire") }
+        val direct = directStreamUrl ?: track.streamUrl?.takeIf { it.isNotBlank() && !it.contains("expire") }
         val downloaded = downloadedPath?.takeIf { track.providerId != LOCAL_PROVIDER_ID }
         val uri =
-            downloaded?.let { Uri.fromFile(File(it)) }
+            directStreamUrl?.let { Uri.parse(it) }
+                ?: downloaded?.let { Uri.fromFile(File(it)) }
                 ?: direct?.let { Uri.parse(it) }
                 ?: TrackUriResolver.placeholderUri(track)
 
@@ -105,5 +107,8 @@ internal object PlayerMediaBridge {
         error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
 }

@@ -19,7 +19,6 @@ internal class PlayerQueueExecutor(
 ) {
     fun playTrack(track: Track) =
         synchronized(queueController) {
-            startPlaybackService()
             val (index, replacedAll) = queueController.planPlayTrack(player.currentMediaItemIndex, track)
             val mediaItem = toMediaItem(track)
             if (!replacedAll) {
@@ -30,6 +29,7 @@ internal class PlayerQueueExecutor(
             }
             player.prepare()
             player.play()
+            startPlaybackService()
             updateState()
         }
 
@@ -38,11 +38,11 @@ internal class PlayerQueueExecutor(
         startIndex: Int,
         source: String?,
     ) = synchronized(queueController) {
-        startPlaybackService()
         val (ordered, start) = queueController.replaceQueue(tracks, startIndex, source)
         player.setMediaItems(ordered.map(toMediaItem), start, 0L)
         player.prepare()
         player.play()
+        startPlaybackService()
         updateState()
     }
 
