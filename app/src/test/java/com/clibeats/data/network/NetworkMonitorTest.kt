@@ -40,6 +40,25 @@ class NetworkMonitorTest {
     }
 
     @Test
+    fun `stale unvalidated callback from replaced network does not mark active replacement offline`() {
+        val state = ValidatedConnection("mobile")
+        assertThat(state.online.value).isTrue()
+
+        // Switch mobile -> wifi; then trailing teardown event arrives for old mobile network.
+        assertThat(state.changed("wifi", true)).isTrue()
+        assertThat(state.generation.value).isEqualTo(1L)
+        assertThat(state.changed("mobile", false)).isFalse()
+        assertThat(state.online.value).isTrue()
+        assertThat(state.generation.value).isEqualTo(1L)
+
+        // Switching wifi -> wifi2 still increments generation cleanly.
+        assertThat(state.changed("wifi2", true)).isTrue()
+        assertThat(state.generation.value).isEqualTo(2L)
+        assertThat(state.lost("wifi")).isFalse()
+        assertThat(state.online.value).isTrue()
+    }
+
+    @Test
     fun `initial state reflects validated active network`() {
         val network = stubInstance(Network::class.java)
         val caps = stubInstance(NetworkCapabilities::class.java)

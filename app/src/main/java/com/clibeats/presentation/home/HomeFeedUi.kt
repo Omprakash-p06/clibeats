@@ -1,4 +1,4 @@
-@file:Suppress("ktlint:standard:function-naming", "FunctionNaming", "ForbiddenImport")
+@file:Suppress("ktlint:standard:function-naming", "FunctionNaming", "ForbiddenImport", "CyclomaticComplexMethod")
 
 package com.clibeats.presentation.home
 
@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.clibeats.domain.model.ExploreSection
 import com.clibeats.domain.model.HomeItem
 import com.clibeats.domain.model.HomeMood
 import com.clibeats.domain.model.Track
@@ -36,21 +37,41 @@ internal fun LazyListScope.homeFeed(
     emptyText: String? = "Nothing to show yet.",
     languagesLabel: String? = null,
     suggestLanguages: Boolean = false,
+    explore: ExploreSection = ExploreSection(),
+    exploreActions: ExploreActions? = null,
 ) {
     if (suggestLanguages) item(key = "languages_hint") { LanguageHintCard(actions) }
     if (moods.isNotEmpty() || languagesLabel != null) {
         item(key = "moods") { LanguageChipsRow(moods, selectedMood, actions, languagesLabel) }
     }
     when (state) {
-        FeedState.Loading -> item(key = "feed_loading") { FeedMessage("Loading your home page…", busy = true) }
+        FeedState.Loading -> item(key = "feed_loading") { FeedMessage("Loading your Explore feed…", busy = true) }
         FeedState.MoodFailed ->
             item(key = "feed_mood_failed") {
                 val mood = selectedMood?.title ?: "this mood"
                 FeedMessage("Couldn't load $mood. Check the connection or pick another.")
             }
         is FeedState.Loaded -> {
-            if (state.feed.shelves.isEmpty() && emptyText != null) item(key = "feed_empty") { FeedMessage(emptyText) }
-            state.feed.shelves.forEachIndexed { index, shelf ->
+            val showExplore = selectedMood == null && exploreActions != null && !explore.isEmpty
+            if (showExplore) {
+                exploreSection(
+                    explore = explore,
+                    playingTrackId = playingTrackId,
+                    languagesLabel = languagesLabel.orEmpty(),
+                    actions = exploreActions!!,
+                )
+            }
+            val hideDuplicateArtists = showExplore && explore.artistsForYou.isNotEmpty()
+            val visibleShelves =
+                if (hideDuplicateArtists) {
+                    state.feed.shelves.filterNot { it.title.equals("Your top artists", ignoreCase = true) }
+                } else {
+                    state.feed.shelves
+                }
+            if (visibleShelves.isEmpty() && !showExplore && emptyText != null) {
+                item(key = "feed_empty") { FeedMessage(emptyText) }
+            }
+            visibleShelves.forEachIndexed { index, shelf ->
                 item(key = "shelf_${index}_${shelf.title}") {
                     ShelfTitle(shelf)
                     if (shelf.items.all { it is HomeItem.Song }) {

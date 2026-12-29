@@ -17,10 +17,10 @@ object YouTubeClientStrategy {
         YouTubeClientConfig(
             name = "IOS",
             clientName = "IOS",
-            clientVersion = "20.10.4",
-            userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            clientVersion = "21.29.1",
+            userAgent = "com.google.ios.youtube/21.29.1 (iPhone16,2; U; CPU iOS 18_5 like Mac OS X;)",
             osName = "iOS",
-            osVersion = "18.3.2",
+            osVersion = "18.5.22F76",
             deviceModel = "iPhone16,2",
         )
 
@@ -39,21 +39,23 @@ object YouTubeClientStrategy {
 
     val TERTIARY =
         YouTubeClientConfig(
-            name = "ANDROID_MUSIC",
-            clientName = "ANDROID_MUSIC",
-            clientVersion = "8.10.52",
-            userAgent = "com.google.android.apps.youtube.music/8.10.52 (Linux; U; Android 14; Pixel 8)",
-            osName = "Android",
-            osVersion = "14",
-            deviceModel = "Pixel 8",
+            name = "TVHTML5",
+            clientName = "TVHTML5",
+            clientVersion = "7.20260707.07.00",
+            userAgent =
+                "Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 " +
+                    "(KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
+            osName = "Tizen",
+            osVersion = "4.0.0.2",
+            deviceModel = "SmartTV",
         )
 
     val QUATERNARY =
         YouTubeClientConfig(
             name = "WEB_REMIX",
             clientName = "WEB_REMIX",
-            clientVersion = "1.20250601.01.00",
-            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+            clientVersion = "1.20261213.16.00",
+            userAgent = YouTubeMediaHeaders.WEB_USER_AGENT,
             osName = "Windows",
             osVersion = "10.0",
         )

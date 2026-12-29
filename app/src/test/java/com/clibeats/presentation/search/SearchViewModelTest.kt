@@ -263,13 +263,20 @@ class SearchViewModelTest {
             advanceTimeBy(400L)
             testDispatcher.scheduler.runCurrent()
 
+            assertThat(vm.playlistsExpanded.value).isFalse()
+            verify(homeRepo, times(0)).searchPlaylists(any())
+            vm.retrySearch()
+            testDispatcher.scheduler.runCurrent()
+            verify(homeRepo, times(0)).searchPlaylists(any())
+            vm.togglePlaylistsExpanded()
+            testDispatcher.scheduler.runCurrent()
             assertThat(vm.playlistResults.value.map { it.title })
                 .containsExactly("Blinding Hits", "Blinding Mix")
                 .inOrder()
-            assertThat(vm.playlistsExpanded.value).isFalse()
-
-            // Expand, open a local playlist, return -> expansion state preserved!
             vm.togglePlaylistsExpanded()
+            vm.togglePlaylistsExpanded()
+            testDispatcher.scheduler.runCurrent()
+            verify(homeRepo, times(1)).searchPlaylists("blinding")
             assertThat(vm.playlistsExpanded.value).isTrue()
             vm.openPlaylist(vm.playlistResults.value.first())
             testDispatcher.scheduler.runCurrent()

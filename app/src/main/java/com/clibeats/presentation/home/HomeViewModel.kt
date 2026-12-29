@@ -11,6 +11,7 @@ import com.clibeats.data.home.LocalHomeRepository
 import com.clibeats.data.home.LocalSetup
 import com.clibeats.data.network.NetworkMonitor
 import com.clibeats.data.preferences.AppPreferences
+import com.clibeats.domain.model.ExploreSection
 import com.clibeats.domain.model.HomeFeed
 import com.clibeats.domain.model.HomeItem
 import com.clibeats.domain.model.HomeMood
@@ -83,6 +84,7 @@ class HomeViewModel
                 streamResolver = streamResolver,
                 homeFeedRepository = homeFeedRepository,
                 localHomeRepository = localHomeRepository,
+                historyRepository = historyRepository,
             )
 
         val providers: List<MusicProvider> = providerRegistry.providers
@@ -116,6 +118,7 @@ class HomeViewModel
         val uiState: StateFlow<HomeUiState> = coordinator.uiState
         val isRefreshing: StateFlow<Boolean> = coordinator.isRefreshing
         val feed: StateFlow<FeedState?> = coordinator.feed
+        val explore: StateFlow<ExploreSection> = coordinator.explore
         val selectedMood: StateFlow<HomeMood?> = coordinator.selectedMood
         val moods: StateFlow<List<HomeMood>> = coordinator.moods
         val local: StateFlow<LocalHome?> = coordinator.local
@@ -262,7 +265,17 @@ class HomeViewModel
             localHomeRepository?.let { repo ->
                 viewModelScope.launch {
                     repo.onlineClears.drop(1).collect {
-                        coordinator.rebuildYourRows(applyToVisible = shownProviderId == YOUTUBE_ID)
+                        coordinator.rebuildYourRows(viewModelScope, applyToVisible = shownProviderId == YOUTUBE_ID)
+                    }
+                }
+            }
+            val connections: kotlinx.coroutines.flow.Flow<Long>? = networkMonitor.connections
+            if (connections != null) {
+                viewModelScope.launch {
+                    connections.drop(1).collect {
+                        if (shownProviderId == YOUTUBE_ID) {
+                            coordinator.recoverIfIncomplete(viewModelScope, _languages.value)
+                        }
                     }
                 }
             }

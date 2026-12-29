@@ -66,10 +66,6 @@ internal fun ThemeSettingsBlock(
     onWidgetOpacityChange: (Int) -> Unit,
     onAnimatedCoversChange: (Boolean) -> Unit,
     onAnimatedBackgroundChange: (Boolean) -> Unit = {},
-    lockMotion: Boolean = true,
-    onLockMotionChange: (Boolean) -> Unit = {},
-    importantFeedback: Boolean = false,
-    onImportantFeedbackChange: (Boolean) -> Unit = {},
 ) {
     val systemDark = isSystemInDarkTheme()
     val shownDark = uiState.themeMode.resolve(systemDark) != CliBeatsThemeMode.LIGHT
@@ -105,10 +101,7 @@ internal fun ThemeSettingsBlock(
             onChange = onAnimatedCoversChange,
             animatedBackground = uiState.animatedBackground,
             onAnimatedBackgroundChange = onAnimatedBackgroundChange,
-            lockMotion = lockMotion,
-            onLockMotionChange = onLockMotionChange,
         )
-        FeedbackSettings(importantFeedback, onImportantFeedbackChange)
         SettingsPanel(label = "Widgets") {
             WidgetAppearanceSettings(
                 selected = uiState.widgetStyle,

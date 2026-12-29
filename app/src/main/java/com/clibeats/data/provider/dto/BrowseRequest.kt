@@ -16,6 +16,8 @@ data class BrowseRequest(
 ) {
     companion object {
         private const val CHARTS_BROWSE_ID = "FEmusic_charts"
+        private const val EXPLORE_BROWSE_ID = "FEmusic_explore"
+        private const val NEW_RELEASES_BROWSE_ID = "FEmusic_new_releases"
 
         /** YouTube Music's Charts page for [countryCode] (ISO 3166 alpha-2, e.g. "IN"). */
         fun charts(countryCode: String): BrowseRequest =
@@ -24,6 +26,12 @@ data class BrowseRequest(
                 browseId = CHARTS_BROWSE_ID,
                 formData = BrowseFormData(selectedValues = listOf(countryCode)),
             )
+
+        /** YouTube Music's Explore hub (new albums/singles, trending songs, moods). */
+        fun explore(): BrowseRequest = page(EXPLORE_BROWSE_ID)
+
+        /** YouTube Music's New Releases page. */
+        fun newReleases(): BrowseRequest = page(NEW_RELEASES_BROWSE_ID)
 
         fun page(browseId: String): BrowseRequest = BrowseRequest(InnerTubeContext.default(), browseId)
 

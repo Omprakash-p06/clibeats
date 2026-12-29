@@ -25,9 +25,13 @@ data class PlayerRequest(
                 context = InnerTubeContext.forClient(config, poToken, visitorData),
                 videoId = videoId,
                 playbackContext =
-                    PlaybackContext(
-                        contentPlaybackContext = ContentPlaybackContext(signatureTimestamp = signatureTimestamp),
-                    ),
+                    if (signatureTimestamp > 0) {
+                        PlaybackContext(
+                            contentPlaybackContext = ContentPlaybackContext(signatureTimestamp = signatureTimestamp),
+                        )
+                    } else {
+                        null
+                    },
             )
     }
 }
@@ -36,18 +40,27 @@ data class PlayerRequest(
 data class InnerTubeContext(
     val client: InnerTubeClient,
     val user: InnerTubeUser? = null,
+    val request: InnerTubeRequest? = null,
     val serviceIntegrityDimensions: ServiceIntegrityDimensions? = null,
 ) {
     companion object {
-        fun default(): InnerTubeContext =
+        fun default(
+            visitorData: String? = null,
+            clientVersion: String = com.clibeats.data.provider.api.InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION,
+        ): InnerTubeContext =
             InnerTubeContext(
                 client =
                     InnerTubeClient(
-                        clientName = "WEB_REMIX",
-                        clientVersion = "1.20240618.01.00",
+                        clientName = com.clibeats.data.provider.api.InnerTubeSessionManager.WEB_REMIX_CLIENT_NAME,
+                        clientVersion = clientVersion,
+                        osName = com.clibeats.data.provider.api.InnerTubeSessionManager.WEB_REMIX_OS_NAME,
+                        osVersion = com.clibeats.data.provider.api.InnerTubeSessionManager.WEB_REMIX_OS_VERSION,
+                        visitorData = visitorData,
                         hl = UserLocale.hl,
                         gl = UserLocale.gl,
                     ),
+                user = InnerTubeUser(lockedSafetyMode = false),
+                request = InnerTubeRequest(useSsl = true),
             )
 
         fun forClient(
@@ -89,6 +102,11 @@ data class InnerTubeClient(
 @Serializable
 data class InnerTubeUser(
     val lockedSafetyMode: Boolean = false,
+)
+
+@Serializable
+data class InnerTubeRequest(
+    val useSsl: Boolean = true,
 )
 
 @Serializable

@@ -21,6 +21,7 @@ data class ExtractedStreamInfo(
     val bitrate: Int,
     val expiresAtMs: Long,
     val userAgent: String? = null,
+    val clientId: String? = null,
 )
 
 object StreamUrlDeobfuscator {

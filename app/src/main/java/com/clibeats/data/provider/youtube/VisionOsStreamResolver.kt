@@ -34,10 +34,10 @@ import javax.inject.Named
 import javax.inject.Singleton
 
 /**
- * Direct YouTube InnerTube `VISIONOS` stream resolver (same client used by NewPipeExtractor v0.27.1),
- * skipping NewPipe's extra metadata/thumbnail/next requests and caching the `visitorData` token in RAM.
+ * Direct YouTube InnerTube `VISIONOS` stream resolver supporting both `VISIONOS 1.04` (NewPipe
+ * v0.27.1 native profile) and `VISIONOS 0.1` (BitChord / InnerTubeX anonymous fallback profile).
  *
- * Resolves full-song HTTP 200 audio URLs in a single ~160-220 ms POST (zero 403s on unbounded Range).
+ * Resolves full-song HTTP 206 audio URLs past the 1 MiB CDN auth boundary in a single ~180 ms POST.
  */
 @Singleton
 class VisionOsStreamResolver
@@ -46,6 +46,11 @@ class VisionOsStreamResolver
         @Named(NetworkModule.STREAM_RESOLVE_QUALIFIER) private val okHttpClient: OkHttpClient,
         private val json: Json,
     ) {
+        enum class Profile(val id: String) {
+            NATIVE_1_04("VISIONOS_1_04"),
+            LEGACY_0_1("VISIONOS_0_1"),
+        }
+
         private val warmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val visitorMutex = Mutex()
         private val random = SecureRandom()
@@ -57,8 +62,6 @@ class VisionOsStreamResolver
         private var visitorExpiresAtMs: Long = 0L
 
         init {
-            // Pre-warm visitorData + TLS 1.3 / HTTP/2 connection to www.youtube.com at app start
-            // so even the very first cold song tap skips visitor_id and TCP/TLS handshakes.
             warmScope.launch { runCatching { ensureVisitorData(forceRefresh = false) } }
         }
 
@@ -72,6 +75,7 @@ class VisionOsStreamResolver
             traceId: String,
             tier: StreamTier = StreamTier.HIGH,
             preferMp4Container: Boolean = false,
+            profile: Profile = Profile.NATIVE_1_04,
         ): ExtractedStreamInfo? =
             withContext(Dispatchers.IO) {
                 val first =
@@ -80,6 +84,7 @@ class VisionOsStreamResolver
                         traceId = traceId,
                         tier = tier,
                         preferMp4Container = preferMp4Container,
+                        profile = profile,
                         forceFreshVisitor = false,
                     )
                 if (first.stream != null || !first.retryWithFreshVisitor) {
@@ -91,38 +96,45 @@ class VisionOsStreamResolver
                     traceId = traceId,
                     tier = tier,
                     preferMp4Container = preferMp4Container,
+                    profile = profile,
                     forceFreshVisitor = true,
                 ).stream
             }
 
+        @Suppress("LongParameterList")
         private suspend fun fetchPlayerStream(
             rawId: String,
             traceId: String,
             tier: StreamTier,
             preferMp4Container: Boolean,
+            profile: Profile,
             forceFreshVisitor: Boolean,
         ): VisionOsAttempt {
             val visitorData = ensureVisitorData(forceRefresh = forceFreshVisitor) ?: return VisionOsAttempt(null, false)
-            val ua = currentUserAgent()
+            val ua = userAgentFor(profile)
             val cpn = randomToken(CPN_LENGTH)
             val tParam = randomToken(T_PARAM_LENGTH)
-            val bodyJson = buildPlayerBody(rawId, cpn, visitorData)
+            val bodyJson = buildPlayerBody(rawId, cpn, visitorData, profile)
 
-            DiagnosticLogger.logPlayerRequest(traceId, CLIENT_NAME, rawId)
+            DiagnosticLogger.logPlayerRequest(traceId, profile.id, rawId)
             val responseText =
                 runCatching {
                     val req =
                         Request.Builder()
                             .url("$PLAYER_BASE_URL?t=$tParam&id=$rawId&prettyPrint=false")
                             .header("User-Agent", ua)
-                            .header("X-Goog-Api-Format-Version", "2")
+                            .apply {
+                                if (profile == Profile.NATIVE_1_04) {
+                                    header("X-Goog-Api-Format-Version", "2")
+                                }
+                            }
                             .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
                             .build()
                     okHttpClient.newCall(req).awaitText()
                 }.onFailure { if (it is CancellationException) throw it }.getOrNull()
 
             if (responseText.isNullOrBlank()) {
-                DiagnosticLogger.logPlayerResponse(traceId, CLIENT_NAME, "HTTP_ERROR")
+                DiagnosticLogger.logPlayerResponse(traceId, profile.id, "HTTP_ERROR")
                 return VisionOsAttempt(null, false)
             }
 
@@ -131,7 +143,7 @@ class VisionOsStreamResolver
                     ?: return VisionOsAttempt(null, false)
             val playability = root["playabilityStatus"]?.jsonObject
             val status = playability?.get("status")?.jsonPrimitive?.contentOrNull ?: "OK"
-            DiagnosticLogger.logPlayerResponse(traceId, CLIENT_NAME, status)
+            DiagnosticLogger.logPlayerResponse(traceId, profile.id, status)
             if (status == "LOGIN_REQUIRED") {
                 return VisionOsAttempt(null, retryWithFreshVisitor = !forceFreshVisitor)
             }
@@ -147,7 +159,7 @@ class VisionOsStreamResolver
                     tier = tier,
                     preferMp4Container = preferMp4Container,
                 )
-            return VisionOsAttempt(extracted?.copy(userAgent = ua), false)
+            return VisionOsAttempt(extracted?.copy(userAgent = ua, clientId = profile.id), false)
         }
 
         private suspend fun ensureVisitorData(forceRefresh: Boolean): String? {
@@ -161,7 +173,7 @@ class VisionOsStreamResolver
                 if (!forceRefresh && !again.isNullOrBlank() && System.currentTimeMillis() < visitorExpiresAtMs) {
                     return@withLock again
                 }
-                val fetched = fetchVisitorData()
+                val fetched = fetchVisitorDataFromEndpoint() ?: fetchVisitorDataFromSwJs()
                 if (!fetched.isNullOrBlank()) {
                     cachedVisitorData = fetched
                     visitorExpiresAtMs = System.currentTimeMillis() + VISITOR_TTL_MS
@@ -170,12 +182,12 @@ class VisionOsStreamResolver
             }
         }
 
-        private suspend fun fetchVisitorData(): String? =
+        private suspend fun fetchVisitorDataFromEndpoint(): String? =
             runCatching {
                 val bodyJson =
                     buildJsonObject {
                         putJsonObject("context") {
-                            put("client", buildClientObject(visitorData = null))
+                            put("client", buildClientObject(visitorData = null, profile = Profile.NATIVE_1_04))
                         }
                     }.toString()
                 val req =
@@ -190,14 +202,27 @@ class VisionOsStreamResolver
                 root["responseContext"]?.jsonObject?.get("visitorData")?.jsonPrimitive?.contentOrNull
             }.onFailure { if (it is CancellationException) throw it }.getOrNull()
 
+        private suspend fun fetchVisitorDataFromSwJs(): String? =
+            runCatching {
+                val req =
+                    Request.Builder()
+                        .url(SW_JS_DATA_URL)
+                        .header("User-Agent", YouTubeMediaHeaders.WEB_USER_AGENT)
+                        .get()
+                        .build()
+                val raw = okHttpClient.newCall(req).awaitText() ?: return@runCatching null
+                VISITOR_DATA_REGEX.find(raw)?.value
+            }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+
         private fun buildPlayerBody(
             videoId: String,
             cpn: String,
             visitorData: String,
+            profile: Profile,
         ): String =
             buildJsonObject {
                 putJsonObject("context") {
-                    put("client", buildClientObject(visitorData))
+                    put("client", buildClientObject(visitorData, profile))
                 }
                 put("videoId", videoId)
                 put("cpn", cpn)
@@ -205,21 +230,38 @@ class VisionOsStreamResolver
                 put("racyCheckOk", true)
             }.toString()
 
-        private fun buildClientObject(visitorData: String?): JsonObject =
+        private fun buildClientObject(
+            visitorData: String?,
+            profile: Profile,
+        ): JsonObject =
             buildJsonObject {
                 put("clientName", CLIENT_NAME)
-                put("clientVersion", CLIENT_VERSION)
-                put("clientScreen", CLIENT_SCREEN)
-                put("platform", CLIENT_PLATFORM)
-                put("deviceMake", DEVICE_MAKE)
-                put("deviceModel", DEVICE_MODEL)
-                put("osName", OS_NAME)
-                put("osVersion", OS_VERSION)
+                if (profile == Profile.LEGACY_0_1) {
+                    put("clientVersion", LEGACY_CLIENT_VERSION)
+                    put("deviceMake", DEVICE_MAKE)
+                    put("deviceModel", LEGACY_DEVICE_MODEL)
+                    put("osName", OS_NAME)
+                    put("osVersion", LEGACY_OS_VERSION)
+                } else {
+                    put("clientVersion", CLIENT_VERSION)
+                    put("clientScreen", CLIENT_SCREEN)
+                    put("platform", CLIENT_PLATFORM)
+                    put("deviceMake", DEVICE_MAKE)
+                    put("deviceModel", DEVICE_MODEL)
+                    put("osName", OS_NAME)
+                    put("osVersion", OS_VERSION)
+                }
                 put("hl", UserLocale.hl)
                 put("gl", UserLocale.gl)
                 if (!visitorData.isNullOrBlank()) {
                     put("visitorData", JsonPrimitive(visitorData))
                 }
+            }
+
+        private fun userAgentFor(profile: Profile): String =
+            when (profile) {
+                Profile.NATIVE_1_04 -> currentUserAgent()
+                Profile.LEGACY_0_1 -> YouTubeMediaHeaders.VISIONOS_LEGACY_USER_AGENT
             }
 
         private fun randomToken(length: Int): String =
@@ -244,13 +286,18 @@ class VisionOsStreamResolver
             private const val OS_NAME = "visionOS"
             private const val OS_VERSION = "26.6.0.23O770"
             private const val UA_OS_VERSION = "26_6_0"
+            private const val LEGACY_CLIENT_VERSION = "0.1"
+            private const val LEGACY_DEVICE_MODEL = "RealityDevice14,1"
+            private const val LEGACY_OS_VERSION = "1.3.21O771"
             private const val VISITOR_ID_URL = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false"
+            private const val SW_JS_DATA_URL = "https://www.youtube.com/sw.js_data"
             private const val PLAYER_BASE_URL = "https://www.youtube.com/youtubei/v1/player"
             private const val VISITOR_TTL_MS = 25 * 60 * 1000L
             private const val CPN_LENGTH = 16
             private const val T_PARAM_LENGTH = 12
             private const val TOKEN_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
             private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+            private val VISITOR_DATA_REGEX = Regex("""Cg[A-Za-z0-9_%-]{40,}""")
 
             fun currentUserAgent(): String =
                 "com.google.ios.youtube/$CLIENT_VERSION " +

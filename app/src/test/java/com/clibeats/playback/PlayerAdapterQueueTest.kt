@@ -99,6 +99,19 @@ class PlayerAdapterQueueTest {
     }
 
     @Test
+    fun rejectedLinkRefreshesSourceWithoutForcingAac() {
+        val listener = argumentCaptor<Player.Listener>()
+        verify(exoPlayer).addListener(listener.capture())
+        val song = track().copy(providerId = "youtube_music")
+        adapter.setQueue(listOf(song))
+        val error = PlaybackException("expired", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        listener.firstValue.onPlayerError(error)
+        verify(cacheManager).invalidate(song.providerId, song.id)
+        verify(cacheManager, never()).preferAlternateFormat(any(), any())
+        verify(exoPlayer).replaceMediaItem(eq(0), any())
+    }
+
+    @Test
     fun connectionTimeout_retriesCurrentStreamWithoutSwitchingContainers() {
         val listener = argumentCaptor<Player.Listener>()
         verify(exoPlayer).addListener(listener.capture())

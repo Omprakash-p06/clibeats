@@ -7,6 +7,7 @@ import com.clibeats.domain.model.Track
 import com.clibeats.domain.provider.MusicProvider
 import com.clibeats.domain.provider.ProviderResult
 import com.clibeats.domain.repository.SongRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -32,6 +33,7 @@ class LocalMusicProvider
                 val tracks = songRepository.searchLocalTracksAsFlow(query).first().map { it.withLocalFileUri() }
                 ProviderResult.Success(tracks.take(limit))
             }.getOrElse { e ->
+                if (e is CancellationException) throw e
                 ProviderResult.Error(e.message ?: "Local search failed", e)
             }
 

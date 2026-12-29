@@ -12,6 +12,7 @@ import com.clibeats.data.provider.youtube.StreamCacheManager
 import com.clibeats.domain.provider.ProviderResult
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.runTest
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Before
 import org.junit.Test
 import org.mockito.kotlin.any
@@ -150,5 +151,35 @@ class YouTubeMusicProviderTest {
 
             assertThat(result).isInstanceOf(ProviderResult.Success::class.java)
             assertThat((result as ProviderResult.Success).data).isEqualTo(secondaryStream.url)
+        }
+
+    @Test
+    fun `search falls back to NewPipe extractor when InnerTube returns HTTP 403`() =
+        runTest {
+            val http403 =
+                retrofit2.HttpException(
+                    retrofit2.Response.error<SearchResponse>(
+                        403,
+                        "Forbidden".toResponseBody(null),
+                    ),
+                )
+            val fallbackTrack =
+                com.clibeats.domain.model.Track(
+                    id = "abc12345678",
+                    title = "Blinding Lights",
+                    artist = "The Weeknd",
+                    album = "",
+                    durationMs = 200_000L,
+                    artworkUrl = null,
+                    streamUrl = null,
+                    providerId = "youtube_music",
+                )
+            whenever(api.search(any())).thenThrow(http403)
+            whenever(newPipeExtractorResolver.searchMusic(any(), any(), any())).thenReturn(listOf(fallbackTrack))
+
+            val result = provider.search("Blinding Lights")
+
+            assertThat(result).isInstanceOf(ProviderResult.Success::class.java)
+            assertThat((result as ProviderResult.Success).data).containsExactly(fallbackTrack)
         }
 }

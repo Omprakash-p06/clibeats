@@ -5,6 +5,7 @@ package com.clibeats.playback
 import com.clibeats.data.cache.MediaCaches
 import com.clibeats.data.network.NetworkMonitor
 import com.clibeats.data.provider.youtube.PoTokenGenerator
+import com.clibeats.domain.model.StreamTier
 import com.clibeats.domain.model.Track
 import com.clibeats.domain.provider.MusicProvider
 import com.clibeats.domain.provider.ProviderRegistry
@@ -112,6 +113,30 @@ class StreamResolverTest {
             warmup.cancel()
             assertThat(playback.await().streamUrl).isEqualTo("https://example.org/audio")
             assertThat(attempts).isEqualTo(2)
+        }
+
+    @Test
+    fun testCellularResolutionDoesNotJoinDifferentQualityWarmup() =
+        runTest {
+            whenever(providerRegistry.getProvider("youtube_music")).thenReturn(provider)
+            val first = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            var calls = 0
+            whenever(provider.stream("yt1")).doSuspendableAnswer {
+                val id = ++calls
+                if (id == 1) {
+                    first.complete(Unit)
+                    release.await()
+                }
+                ProviderResult.Success("https://example.org/" + id)
+            }
+            val warm = async { resolver.resolveAtTier(track(), StreamTier.HIGH) }
+            first.await()
+            val cellular = async { resolver.resolveAtTier(track(), StreamTier.LOW) }
+            yield()
+            release.complete(Unit)
+            assertThat(warm.await().streamUrl).isEqualTo("https://example.org/1")
+            assertThat(cellular.await().streamUrl).isEqualTo("https://example.org/2")
         }
 
     @Test

@@ -63,7 +63,7 @@ import kotlin.math.abs
 class MainActivity : ComponentActivity() {
     @Inject lateinit var incomingLinks: IncomingLinks
 
-    @Inject lateinit var lockWallpaperController: com.clibeats.playback.lockscreen.LockWallpaperController
+    @Inject lateinit var networkMonitor: com.clibeats.data.network.NetworkMonitor
 
     private var openNowPlayingRequested by mutableStateOf(false)
 
@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        lockWallpaperController.onAppReopened()
+        networkMonitor.refreshActiveNetwork()
     }
 
     override fun onNewIntent(intent: Intent) {

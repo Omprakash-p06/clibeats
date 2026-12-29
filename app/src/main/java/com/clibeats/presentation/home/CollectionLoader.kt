@@ -56,7 +56,7 @@ private suspend fun MutableStateFlow<OpenedCollection?>.loadChart(
     var complete = false
     repo.spotifyChart(item.browseId.removePrefix(HomeFeedRepository.SPOTIFY_PREFIX)).collect { p ->
         currentCoroutineContext().ensureActive()
-        complete = p.done && p.tracks.isNotEmpty() && p.tracks.size == p.total
+        complete = p.done && p.tracks.isNotEmpty()
         val tracks = if (complete) p.tracks else (p.tracks + previous).distinctBy { it.id }
         value =
             OpenedCollection(

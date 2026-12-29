@@ -102,6 +102,7 @@ fun HomeScreen(
     val isOnline by homeViewModel.isOnline.collectAsStateWithLifecycle()
     val viewMode by homeViewModel.viewMode.collectAsStateWithLifecycle()
     val feed by homeViewModel.feed.collectAsStateWithLifecycle()
+    val explore by homeViewModel.explore.collectAsStateWithLifecycle()
     val homeListState = rememberLazyListState()
     // Each sideways row's position, by row name; kept here so it survives opening a card.
     val rowStates = remember { HashMap<String, LazyListState>() }
@@ -163,6 +164,16 @@ fun HomeScreen(
                         edit = { pickLanguages = true },
                         skip = { homeViewModel.setLanguages(emptySet()) },
                     ),
+                rowState = { name -> rowStates.getOrPut(name) { LazyListState() } },
+            )
+        }
+    val exploreActions =
+        remember(homeViewModel) {
+            ExploreActions(
+                playMix = homeViewModel::playCollection,
+                songMenu = { addToPlaylistTrack = it },
+                openCollection = homeViewModel::openCollection,
+                editLanguages = { pickLanguages = true },
                 rowState = { name -> rowStates.getOrPut(name) { LazyListState() } },
             )
         }
@@ -252,17 +263,17 @@ fun HomeScreen(
             item { Spacer(modifier = Modifier.height(12.dp)) }
         }
 
-        // 4. Online: YouTube Music's home page (mood chips, then its rows). Trending is the fallback.
+        // 4. Online: redesigned Explore section (dynamic recs, live Trending, daily-cached Charts & Top 50).
         val isLocalHome = activeProviderId == "local"
         feed?.let { state ->
             item(key = "feed_header") {
                 val busy = isRefreshing || state is FeedState.Loading
                 SectionHeader(
-                    title = "Home / $providerName",
+                    title = if (isLocalHome) "Home / $providerName" else "Explore / $providerName",
                     actionLabel = if (busy) "[ LOADING… ]" else "[ ↻ REFRESH ]",
                     onAction = homeViewModel::refreshTrending,
                     actionEnabled = !busy,
-                    actionDescription = "Refresh home",
+                    actionDescription = if (isLocalHome) "Refresh home" else "Refresh explore",
                 )
                 localHome?.takeIf { it.allSongs.isEmpty() }?.let {
                     LocalSetupCard(setup = localSetup, onChooseFolder = { pickMusicFolder.launch(null) })
@@ -278,7 +289,7 @@ fun HomeScreen(
             }
             homeFeed(
                 state = state,
-                // Moods and languages belong to the online page only.
+                // Moods and languages belong to the online Explore page only.
                 moods = if (isLocalHome) emptyList() else moods,
                 selectedMood = if (isLocalHome) null else selectedMood,
                 playingTrackId = playingId,
@@ -287,6 +298,8 @@ fun HomeScreen(
                 suggestLanguages = !isLocalHome && !languagesAsked && state is FeedState.Loaded,
                 // Local's empty library has its own set-up card above.
                 emptyText = if (localHome != null) null else "Nothing to show yet.",
+                explore = if (isLocalHome) com.clibeats.domain.model.ExploreSection() else explore,
+                exploreActions = if (isLocalHome) null else exploreActions,
             )
             return@LazyColumn
         }

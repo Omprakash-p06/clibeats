@@ -88,6 +88,15 @@ class AudioOffloadController
         }
 
         private fun applyOffloadMode(allowOffload: Boolean) {
+            val desiredMode =
+                if (allowOffload) {
+                    AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+                } else {
+                    AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+                }
+            if (player.trackSelectionParameters.audioOffloadPreferences.audioOffloadMode == desiredMode) {
+                return
+            }
             val offloadPrefs =
                 if (allowOffload) {
                     AudioOffloadPreferences.Builder()

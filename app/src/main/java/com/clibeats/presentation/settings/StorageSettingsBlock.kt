@@ -133,7 +133,7 @@ internal fun StorageSettingsBlock(
         SettingsPanel(label = "Can be cleared") {
             CacheRow(
                 label = "Songs cache",
-                hint = "Replays use no data.",
+                hint = "Cached portions play without downloading again.",
                 usedBytes = cacheUsage.songBytes,
                 options = AppPreferences.SONG_CACHE_OPTIONS_MB,
                 selectedMb = songCacheMb,
@@ -172,7 +172,7 @@ internal fun StorageSettingsBlock(
                 SizeLine(
                     title = "Temporary files",
                     value = formatSize(tempFiles),
-                    hint = "Leftovers of exports and shares.",
+                    hint = "Cached playlists, exports and shares.",
                     action = "Clear",
                     actionColor = MaterialTheme.colorScheme.error,
                     actionDescription = "Clear temporary files",

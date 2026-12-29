@@ -2,15 +2,13 @@ package com.clibeats.presentation.settings
 
 import androidx.compose.runtime.Composable
 
-@Suppress("FunctionNaming", "ktlint:standard:function-naming", "LongParameterList")
+@Suppress("FunctionNaming", "ktlint:standard:function-naming")
 @Composable
 internal fun AnimatedCoverSettings(
     enabled: Boolean,
     onChange: (Boolean) -> Unit,
-    animatedBackground: Boolean = true,
+    animatedBackground: Boolean = false,
     onAnimatedBackgroundChange: (Boolean) -> Unit = {},
-    lockMotion: Boolean = true,
-    onLockMotionChange: (Boolean) -> Unit = {},
 ) {
     SettingsPanel(label = "Now Playing") {
         SettingsSwitchRow(
@@ -28,8 +26,4 @@ internal fun AnimatedCoverSettings(
             onCheckedChange = onAnimatedBackgroundChange,
         )
     }
-    LockScreenSettingsPanel(
-        lockMotion = lockMotion,
-        onLockMotionChange = onLockMotionChange,
-    )
 }

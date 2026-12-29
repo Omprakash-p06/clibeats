@@ -9,6 +9,7 @@ import com.clibeats.data.provider.YouTubeMusicProvider
 import com.clibeats.data.provider.youtube.PoTokenGenerator
 import com.clibeats.data.provider.youtube.VisionOsStreamResolver
 import com.clibeats.domain.model.PlaybackException
+import com.clibeats.domain.model.StreamTier
 import com.clibeats.domain.model.Track
 import com.clibeats.domain.provider.ProviderRegistry
 import com.clibeats.domain.provider.ProviderResult
@@ -45,14 +46,22 @@ class StreamResolver
             track: Track,
             traceId: String = DiagnosticLogger.generateTraceId(),
             forceRefresh: Boolean = false,
-        ): Track = resolveInternal(track, traceId, forceRefresh, forDownload = false)
+        ): Track = resolveInternal(track, traceId, forceRefresh, forDownload = false, tier = null)
+
+        internal suspend fun resolveAtTier(
+            track: Track,
+            tier: StreamTier?,
+        ): Track {
+            if (tier == null) return resolve(track)
+            return resolveInternal(track, DiagnosticLogger.generateTraceId(), false, false, tier)
+        }
 
         /** The stream for a download: always the best quality (Opus at the highest bitrate), even with Data saver. */
         suspend fun resolveForDownload(
             track: Track,
             traceId: String = DiagnosticLogger.generateTraceId(),
             forceRefresh: Boolean = false,
-        ): Track = resolveInternal(track, traceId, forceRefresh, forDownload = true)
+        ): Track = resolveInternal(track, traceId, forceRefresh, forDownload = true, tier = null)
 
         @Suppress("ReturnCount", "TooGenericExceptionCaught")
         private suspend fun resolveInternal(
@@ -60,6 +69,7 @@ class StreamResolver
             traceId: String,
             forceRefresh: Boolean,
             forDownload: Boolean,
+            tier: StreamTier?,
         ): Track {
             val existing = track.streamUrl
             if (!forceRefresh && !existing.isNullOrBlank() && !isStreamExpired(existing)) {
@@ -68,13 +78,13 @@ class StreamResolver
 
             // Coalesce concurrent requests for the same track (e.g. user taps while warmTracks is mid-flight)
             // so ExoPlayer awaits the already-running InnerTube request instead of starting a duplicate POST.
-            val dedupeKey = if (!forceRefresh && !forDownload) "${track.providerId}:${track.id}" else null
+            val dedupeKey = if (!forceRefresh && !forDownload) "${track.providerId}:${track.id}:$tier" else null
             if (dedupeKey != null) {
                 val created = CompletableDeferred<Track>()
                 val active = inFlight.putIfAbsent(dedupeKey, created)
-                if (active != null) return awaitShared(active, dedupeKey, track, traceId)
+                if (active != null) return awaitShared(active, dedupeKey, track, traceId, tier)
                 return try {
-                    val resolved = resolveUncoalesced(track, traceId, forceRefresh = false, forDownload = false)
+                    val resolved = resolveUncoalesced(track, traceId, false, false, tier)
                     created.complete(resolved)
                     resolved
                 } catch (t: Throwable) {
@@ -84,7 +94,7 @@ class StreamResolver
                     inFlight.remove(dedupeKey, created)
                 }
             }
-            return resolveUncoalesced(track, traceId, forceRefresh, forDownload)
+            return resolveUncoalesced(track, traceId, forceRefresh, forDownload, tier)
         }
 
         private suspend fun awaitShared(
@@ -92,6 +102,7 @@ class StreamResolver
             key: String,
             track: Track,
             traceId: String,
+            tier: StreamTier?,
         ): Track =
             try {
                 track.copy(streamUrl = active.await().streamUrl)
@@ -100,7 +111,7 @@ class StreamResolver
                 currentCoroutineContext().ensureActive()
                 if (!active.isCancelled) throw cancelled
                 inFlight.remove(key, active)
-                resolve(track, traceId)
+                resolveInternal(track, traceId, false, false, tier)
             }
 
         @Suppress("ReturnCount")
@@ -109,6 +120,7 @@ class StreamResolver
             traceId: String,
             forceRefresh: Boolean,
             forDownload: Boolean,
+            tier: StreamTier?,
         ): Track {
             val provider =
                 providerRegistry.getProvider(track.providerId)
@@ -118,6 +130,8 @@ class StreamResolver
             val result =
                 if (forDownload) {
                     provider.streamForDownload(track.id)
+                } else if (tier != null && provider is YouTubeMusicProvider) {
+                    provider.streamAtTier(track.id, tier)
                 } else {
                     provider.stream(track.id)
                 }
@@ -178,12 +192,14 @@ class StreamResolver
         internal fun rememberPlaybackBitrate(
             track: Track,
             streamUrl: String,
-        ) {
+            tier: StreamTier? = null,
+        ): Boolean {
             val yt = providerRegistry.getProvider(track.providerId) as? YouTubeMusicProvider
             val bitrate = yt?.cachedBitrateKbps(track.id, streamUrl)
             val uri = TrackUriResolver.placeholderUri(track)
-            val key = streamQualityPolicy?.cacheKey(uri) ?: uri.toString()
-            mediaCaches.get().rememberBitrate(key, bitrate)
+            val key = if (tier == null) streamQualityPolicy?.cacheKey(uri) else streamQualityPolicy?.cacheKey(uri, tier)
+            val itag = android.net.Uri.parse(streamUrl).getQueryParameter("itag")?.toLongOrNull()
+            return mediaCaches.get().rememberBitrate(key ?: uri.toString(), bitrate, itag)
         }
 
         internal fun userAgentFor(
@@ -194,8 +210,29 @@ class StreamResolver
             return yt?.cachedUserAgent(track.id, streamUrl) ?: VisionOsStreamResolver.currentUserAgent()
         }
 
+        internal fun mediaHeadersFor(
+            track: Track,
+            streamUrl: String,
+        ): Map<String, String> {
+            val yt = providerRegistry.getProvider(track.providerId) as? YouTubeMusicProvider
+            return yt?.mediaHeadersFor(track.id, streamUrl)
+                ?: com.clibeats.data.provider.youtube.YouTubeMediaHeaders.headersFor(streamUrl)
+        }
+
+        fun onPlaybackRefused(
+            url: String,
+            responseCode: Int,
+        ) {
+            (providerRegistry.getProvider(YOUTUBE_PROVIDER_ID) as? YouTubeMusicProvider)
+                ?.onPlaybackRefused(url, responseCode)
+        }
+
         internal fun cancelPrebuffer(trackId: String) {
             streamPrebufferer?.cancelFor(trackId)
+        }
+
+        internal fun cancelAllPrebuffers() {
+            streamPrebufferer?.cancelAll()
         }
 
         internal suspend fun evictFailedStream(id: String) {
@@ -249,12 +286,15 @@ class StreamResolver
                     .forEachIndexed { index, track ->
                         launch {
                             warmSemaphore.withPermit {
-                                val resolved = runCatching { resolve(track) }.getOrNull() ?: return@withPermit
+                                val tier = streamQualityPolicy?.tierNow()
+                                val resolved =
+                                    runCatching { resolveAtTier(track, tier) }.getOrNull()
+                                        ?: return@withPermit
                                 val url = resolved.streamUrl ?: return@withPermit
-                                if (index < prebufferCount) {
-                                    rememberPlaybackBitrate(track, url)
+                                if (index < prebufferCount && tier != null) {
+                                    if (!rememberPlaybackBitrate(track, url, tier)) return@withPermit
                                     val ua = userAgentFor(track, url)
-                                    runCatching { streamPrebufferer?.prebufferHead(track, url, ua) }
+                                    runCatching { streamPrebufferer?.prebufferHead(track, url, ua, tier) }
                                 }
                             }
                         }
@@ -265,8 +305,8 @@ class StreamResolver
         companion object {
             private const val EXPIRY_SAFETY_MS = 60_000L
             private const val DEFAULT_WARM_COUNT = 5
-            private const val DEFAULT_PREBUFFER_COUNT = 2
-            private const val MAX_PARALLEL_WARMUPS = 4
+            private const val DEFAULT_PREBUFFER_COUNT = 1
+            private const val MAX_PARALLEL_WARMUPS = 2
             private const val FALLBACK_SEARCH_LIMIT = 5
             private const val MAX_FALLBACK_CANDIDATES = 3
             private const val LOCAL_PROVIDER_ID = "local"

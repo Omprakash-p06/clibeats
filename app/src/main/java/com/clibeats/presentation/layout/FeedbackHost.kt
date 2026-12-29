@@ -65,7 +65,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.clibeats.data.network.NetworkMonitor
-import com.clibeats.data.preferences.AppPreferences
 import com.clibeats.domain.repository.PlaybackRepository
 import com.clibeats.presentation.component.Notice
 import com.clibeats.presentation.component.Notices
@@ -81,7 +80,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -101,12 +99,9 @@ internal class FeedbackViewModel
     @Inject
     constructor(
         val notices: Notices,
-        prefs: AppPreferences,
         playback: PlaybackRepository,
         network: NetworkMonitor,
     ) : ViewModel() {
-        val important = prefs.importantFeedback
-
         init {
             viewModelScope.launch {
                 playback.playerMessages.collect { text ->
@@ -164,14 +159,13 @@ internal fun FeedbackHost(
     onView: (String) -> Unit,
 ) {
     val vm: FeedbackViewModel = hiltViewModel()
-    val important by vm.important.collectAsStateWithLifecycle(false)
     val download by player.downloadBanner.collectAsStateWithLifecycle()
     val progress = download?.progressPercent
     val accessibility = LocalAccessibilityManager.current
     val haptic = LocalHapticFeedback.current
     var current by remember { mutableStateOf<Notice?>(null) }
     LaunchedEffect(vm, accessibility) {
-        vm.notices.messages.filter { !important || it.important }.collectLatest { event ->
+        vm.notices.messages.collectLatest { event ->
             current = event
             if (event.label == "Undo") haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             val duration = if (event.important) ACTION_MS else BRIEF_MS
@@ -180,7 +174,7 @@ internal fun FeedbackHost(
             current = null
         }
     }
-    val active = current ?: download?.takeIf { progress != null && !important }?.let { Notice(it.text) }
+    val active = current ?: download?.takeIf { progress != null }?.let { Notice(it.text) }
     val last = remember { arrayOf(Notice("")) }
     active?.let { last[0] = it }
 

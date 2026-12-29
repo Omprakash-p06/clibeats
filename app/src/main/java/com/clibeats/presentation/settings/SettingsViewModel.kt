@@ -425,24 +425,12 @@ class SettingsViewModel
             viewModelScope.launch { appPreferences.setWidgetOpacityPercent(opacity) }
         }
 
-        val importantFeedback = appPreferences.importantFeedback
-
-        fun setImportantFeedback(enabled: Boolean) {
-            viewModelScope.launch { appPreferences.setImportantFeedback(enabled) }
-        }
-
         fun setAnimatedCovers(on: Boolean) {
             viewModelScope.launch { appPreferences.setAnimatedCovers(on) }
         }
 
         fun setAnimatedBackground(on: Boolean) {
             viewModelScope.launch { appPreferences.setAnimatedBackground(on) }
-        }
-
-        val lockMotion = appPreferences.lockMotion
-
-        fun setLockMotion(on: Boolean) {
-            viewModelScope.launch { appPreferences.setLockMotion(on) }
         }
 
         val waveformColor: StateFlow<com.clibeats.domain.model.WaveformColor> =

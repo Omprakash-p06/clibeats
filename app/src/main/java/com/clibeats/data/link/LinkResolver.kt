@@ -83,18 +83,35 @@ class LinkResolver
             }
         }
 
-        /** A Spotify song is found on YouTube Music exactly like a song in an imported playlist. */
+        /** A Spotify song is found on YouTube Music, falling back to closest match so valid links always play. */
         private suspend fun spotifyTrack(id: String): LinkTarget {
             val song = spotify("track", id)?.songs?.firstOrNull() ?: return LinkTarget.Failed(SPOTIFY_UNREADABLE)
-            return importer.findSong(song)?.let { LinkTarget.Play(listOf(it)) }
+            return importer.findSongForChart(song)?.let { LinkTarget.Play(listOf(it)) }
                 ?: LinkTarget.Failed("Couldn't find \"${song.title}\" on YouTube Music.")
         }
 
         /** A Spotify track, album or playlist read from its embed page (blocking; call off the main thread). */
+        @Suppress("ReturnCount")
         fun spotify(
             kind: String,
             id: String,
-        ): SpotifyPlaylist? = fetch(SpotifyEmbed.url(kind, id))?.second?.let(SpotifyEmbed::parse)
+        ): SpotifyPlaylist? {
+            val html = fetch(SpotifyEmbed.url(kind, id))?.second ?: return null
+            val base = SpotifyEmbed.parse(html) ?: return null
+            val token =
+                if (kind == "playlist" && base.songs.size >= SpotifyEmbed.EMBED_TRACK_LIMIT) {
+                    SpotifyEmbed.extractAccessToken(html)
+                } else {
+                    null
+                }
+            val more =
+                token?.let {
+                    runCatching {
+                        SpotifyEmbed.fetchRemainingTracks(http, id, it, base.songs.size)
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+            return if (more.isNotEmpty()) base.copy(songs = base.songs + more) else base
+        }
 
         /** A short link's real address: where it redirects to, or the Spotify link in the page it serves. */
         private fun follow(url: String): MusicLink? {

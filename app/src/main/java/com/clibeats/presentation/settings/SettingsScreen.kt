@@ -106,7 +106,7 @@ fun SettingsScreen(
     val exchangeMessage by viewModel.exchangeMessage.collectAsStateWithLifecycle()
     val localFolders by viewModel.localMusicFolders.collectAsStateWithLifecycle()
     val scanStatus by viewModel.scanStatus.collectAsStateWithLifecycle()
-    val cacheUsage by viewModel.cacheUsage.collectAsStateWithLifecycle()
+    val liveCache by viewModel.cacheUsage.collectAsStateWithLifecycle()
     val artworkCacheMb by viewModel.artworkCacheMb.collectAsStateWithLifecycle()
     val downloadedBytes by viewModel.downloadedBytes.collectAsStateWithLifecycle()
     val lyricsCount by viewModel.lyricsCount.collectAsStateWithLifecycle()
@@ -125,6 +125,10 @@ fun SettingsScreen(
     var confirmClearLyrics by remember { mutableStateOf(false) }
     var confirmClearLocalCovers by remember { mutableStateOf(false) }
     val appStorage by viewModel.appStorage.collectAsStateWithLifecycle()
+    val cacheUsage =
+        appStorage?.let {
+            liveCache.copy(songBytes = it.songCache, artworkBytes = it.coverCache)
+        } ?: liveCache
     val waveformColor by viewModel.waveformColor.collectAsStateWithLifecycle()
     val mobileStreamQuality by viewModel.mobileStreamQuality.collectAsStateWithLifecycle()
     val wifiStreamQuality by viewModel.wifiStreamQuality.collectAsStateWithLifecycle()
@@ -292,7 +296,7 @@ fun SettingsScreen(
     var section by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     LaunchedEffect(section) { if (section == null) viewModel.clearMoveMessage() }
     // Measured when Settings is actually visible and whenever a cache or the lyrics change.
-    LaunchedEffect(isActive, cacheUsage, lyricsBytes, downloadedBytes) {
+    LaunchedEffect(isActive, section, liveCache, lyricsBytes, downloadedBytes) {
         if (isActive) viewModel.refreshStorage()
     }
     BackHandler(enabled = section != null) { section = null }
@@ -364,10 +368,7 @@ fun SettingsScreen(
                 ) {
                     when (shown) {
                         SettingsSection.APPEARANCE -> {
-                            val important by viewModel.importantFeedback.collectAsStateWithLifecycle(false)
                             ThemeSettingsBlock(
-                                importantFeedback = important,
-                                onImportantFeedbackChange = viewModel::setImportantFeedback,
                                 uiState = uiState,
                                 palette = themePalette,
                                 onPaletteChange = viewModel::setThemePalette,
@@ -378,8 +379,6 @@ fun SettingsScreen(
                                 onWidgetOpacityChange = viewModel::setWidgetOpacityPercent,
                                 onAnimatedCoversChange = viewModel::setAnimatedCovers,
                                 onAnimatedBackgroundChange = viewModel::setAnimatedBackground,
-                                lockMotion = viewModel.lockMotion.collectAsStateWithLifecycle(true).value,
-                                onLockMotionChange = viewModel::setLockMotion,
                             )
                             Spacer(Modifier.height(12.dp))
                             FontsSettingsBlock(fontsViewModel)

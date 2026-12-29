@@ -113,10 +113,10 @@ fun SearchScreen(
     var menuTrack by remember { mutableStateOf<Track?>(null) }
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
     val playlists by viewModel.playlistResults.collectAsStateWithLifecycle()
+    val playlistStatus by viewModel.playlistStatus.collectAsStateWithLifecycle()
     val playlistsExpanded by viewModel.playlistsExpanded.collectAsStateWithLifecycle()
     val opened by viewModel.opened.collectAsStateWithLifecycle()
     val resultsListState = rememberLazyListState()
-    val playlistRowState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     var confirmClearRecent by remember { mutableStateOf(false) }
 
@@ -201,83 +201,36 @@ fun SearchScreen(
                 }
                 return@TuiBlock
             }
-            when (val currentState = state) {
-                is SearchUiState.Idle -> SearchIdleState()
-                is SearchUiState.Loading ->
-                    if (playlists.isNotEmpty()) {
-                        SearchResultsList(
-                            tracks = emptyList(),
-                            playlists = playlists,
-                            playlistsExpanded = playlistsExpanded,
-                            onTogglePlaylists = viewModel::togglePlaylistsExpanded,
-                            onPlaylistClick = viewModel::openPlaylist,
-                            onlineLoading = true,
-                            onlineError = null,
-                            onRetryOnline = viewModel::retrySearch,
-                            listState = resultsListState,
-                            playlistRowState = playlistRowState,
-                            downloadedIds = downloadedIds,
-                            playingTrackId = playingId,
-                            onTrackClick = {},
-                            onAddToQueue = {},
-                            onFavorite = {},
-                            onMore = { menuTrack = it },
-                        )
-                    } else {
-                        SearchLoadingState()
-                    }
-                is SearchUiState.Error ->
-                    if (playlists.isNotEmpty()) {
-                        SearchResultsList(
-                            tracks = emptyList(),
-                            playlists = playlists,
-                            playlistsExpanded = playlistsExpanded,
-                            onTogglePlaylists = viewModel::togglePlaylistsExpanded,
-                            onPlaylistClick = viewModel::openPlaylist,
-                            onlineLoading = false,
-                            onlineError = currentState.message,
-                            onRetryOnline = viewModel::retrySearch,
-                            listState = resultsListState,
-                            playlistRowState = playlistRowState,
-                            downloadedIds = downloadedIds,
-                            playingTrackId = playingId,
-                            onTrackClick = {},
-                            onAddToQueue = {},
-                            onFavorite = {},
-                            onMore = { menuTrack = it },
-                        )
-                    } else {
-                        SearchErrorState(currentState.message, viewModel::retrySearch)
-                    }
-                is SearchUiState.Success ->
-                    if (currentState.tracks.isEmpty() && playlists.isEmpty() && !currentState.onlineLoading) {
-                        SearchNoResultsState()
-                    } else {
-                        SearchResultsList(
-                            tracks = currentState.tracks,
-                            playlists = playlists,
-                            playlistsExpanded = playlistsExpanded,
-                            onTogglePlaylists = viewModel::togglePlaylistsExpanded,
-                            onPlaylistClick = viewModel::openPlaylist,
-                            onlineLoading = currentState.onlineLoading,
-                            onlineError = currentState.onlineError,
-                            onRetryOnline = viewModel::retrySearch,
-                            listState = resultsListState,
-                            playlistRowState = playlistRowState,
-                            downloadedIds = downloadedIds,
-                            playingTrackId = playingId,
-                            onTrackClick = { index -> viewModel.onPlay(currentState.tracks, index) },
-                            onAddToQueue = { track ->
-                                trackActions.swipeRight(track)
-                                viewModel.rememberPick(track)
-                            },
-                            onFavorite = { track ->
-                                trackActions.swipeLeft(track)
-                                viewModel.rememberPick(track)
-                            },
-                            onMore = { menuTrack = it },
-                        )
-                    }
+            if (state is SearchUiState.Idle) {
+                SearchIdleState()
+            } else {
+                val results = state as? SearchUiState.Success
+                val songs = results?.tracks.orEmpty()
+                SearchResultsList(
+                    tracks = songs,
+                    playlists = playlists,
+                    playlistStatus = playlistStatus,
+                    onRetryPlaylists = viewModel::retryPlaylists,
+                    playlistsExpanded = playlistsExpanded,
+                    onTogglePlaylists = viewModel::togglePlaylistsExpanded,
+                    onPlaylistClick = viewModel::openPlaylist,
+                    onlineLoading = state is SearchUiState.Loading || results?.onlineLoading == true,
+                    onlineError = (state as? SearchUiState.Error)?.message ?: results?.onlineError,
+                    onRetryOnline = viewModel::retrySearch,
+                    listState = resultsListState,
+                    downloadedIds = downloadedIds,
+                    playingTrackId = playingId,
+                    onTrackClick = { index -> viewModel.onPlay(songs, index) },
+                    onAddToQueue = { track ->
+                        trackActions.swipeRight(track)
+                        viewModel.rememberPick(track)
+                    },
+                    onFavorite = { track ->
+                        trackActions.swipeLeft(track)
+                        viewModel.rememberPick(track)
+                    },
+                    onMore = { menuTrack = it },
+                )
             }
         }
     }
@@ -355,55 +308,6 @@ private fun SearchIdleState() {
 
 @Suppress("FunctionNaming")
 @Composable
-private fun SearchLoadingState() {
-    val accent = LocalAccentColor.current
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .semantics { contentDescription = "Searching…" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(
-                color = accent,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(24.dp),
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "Searching... [████░░░░]",
-                style = MaterialTheme.typography.labelSmall,
-                color = accent,
-            )
-        }
-    }
-}
-
-@Suppress("FunctionNaming")
-@Composable
-private fun SearchErrorState(
-    message: String,
-    onRetry: () -> Unit,
-) {
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = "$message · Retry",
-            modifier = Modifier.clickable(onClick = onRetry).padding(16.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-        )
-    }
-}
-
-@Suppress("FunctionNaming")
-@Composable
 private fun SearchNoResultsState() {
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -422,6 +326,8 @@ private fun SearchNoResultsState() {
 private fun SearchResultsList(
     tracks: List<Track>,
     playlists: List<HomeItem.Collection> = emptyList(),
+    playlistStatus: OnlinePlaylistSnapshot,
+    onRetryPlaylists: () -> Unit,
     playlistsExpanded: Boolean = false,
     onTogglePlaylists: () -> Unit = {},
     onPlaylistClick: (HomeItem.Collection) -> Unit = {},
@@ -429,7 +335,6 @@ private fun SearchResultsList(
     onlineError: String? = null,
     onRetryOnline: () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
-    playlistRowState: LazyListState = rememberLazyListState(),
     downloadedIds: Set<String> = emptySet(),
     playingTrackId: String? = null,
     onTrackClick: (Int) -> Unit,
@@ -439,16 +344,18 @@ private fun SearchResultsList(
 ) {
     val accent = LocalAccentColor.current
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-        if (playlists.isNotEmpty()) {
-            item(key = "playlists") {
-                CollapsiblePlaylistResults(
-                    playlists = playlists,
-                    expanded = playlistsExpanded,
-                    onToggle = onTogglePlaylists,
-                    onClick = onPlaylistClick,
-                    rowState = playlistRowState,
-                )
+        item(key = "playlists") {
+            CollapsiblePlaylistResults(
+                playlists = playlists,
+                expanded = playlistsExpanded,
+                onToggle = onTogglePlaylists,
+                onClick = onPlaylistClick,
+            ) {
+                PlaylistStatus(playlistStatus, playlists.isEmpty(), onRetryPlaylists)
             }
+        }
+        if (tracks.isEmpty() && !onlineLoading && onlineError == null) {
+            item { SearchNoResultsState() }
         }
         if (tracks.isNotEmpty()) {
             item(key = "songs_header") {
@@ -514,7 +421,7 @@ private fun SearchResultsList(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Online results unavailable · Retry",
+                        text = "$onlineError · Retry",
                         style = MaterialTheme.typography.labelSmall,
                         color = CliBeatsTextSecondary,
                         modifier = Modifier.clickable(onClick = onRetryOnline).padding(8.dp),
@@ -559,13 +466,10 @@ private fun CollapsiblePlaylistResults(
     expanded: Boolean,
     onToggle: () -> Unit,
     onClick: (HomeItem.Collection) -> Unit,
-    rowState: LazyListState,
+    status: @Composable () -> Unit,
 ) {
     val accent = LocalAccentColor.current
-    val rotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        label = "playlist-chevron",
-    )
+    val rowState = rememberLazyListState()
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Row(
             modifier =
@@ -581,19 +485,15 @@ private fun CollapsiblePlaylistResults(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "> PLAYLISTS (${playlists.size})",
+                text = if (expanded && playlists.isNotEmpty()) "> PLAYLISTS (${playlists.size})" else "> PLAYLISTS",
                 style = MaterialTheme.typography.labelMedium,
                 color = accent,
             )
-            Icon(
-                imageVector = Icons.Outlined.KeyboardArrowDown,
-                contentDescription = if (expanded) "Collapse playlists" else "Expand playlists",
-                tint = accent,
-                modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = rotation },
-            )
+            PlaylistChevron(expanded)
         }
+        if (expanded) status()
         AnimatedVisibility(
-            visible = expanded,
+            visible = expanded && playlists.isNotEmpty(),
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
         ) {
@@ -647,3 +547,36 @@ private fun OpenedSearchPlaylist(
 
 private const val SEARCH_FOCUS_FRAMES = 3
 private const val SOURCE_ICON_ALPHA = 0.72f
+
+@Suppress("FunctionNaming")
+@Composable
+private fun PlaylistStatus(
+    status: OnlinePlaylistSnapshot,
+    empty: Boolean,
+    onRetry: () -> Unit,
+) {
+    when {
+        status.failed -> Text(
+            "Couldn’t load online playlists · Retry",
+            modifier = Modifier.clickable(onClick = onRetry).padding(8.dp),
+            color = LocalAccentColor.current,
+        )
+        !status.completed -> Text("Loading playlists…", color = CliBeatsTextSecondary)
+        empty -> Text("No matching playlists", color = CliBeatsTextSecondary)
+    }
+}
+
+@Suppress("FunctionNaming")
+@Composable
+private fun PlaylistChevron(expanded: Boolean) {
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "playlist-chevron",
+    )
+    Icon(
+        imageVector = Icons.Outlined.KeyboardArrowDown,
+        contentDescription = null,
+        tint = LocalAccentColor.current,
+        modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = rotation },
+    )
+}

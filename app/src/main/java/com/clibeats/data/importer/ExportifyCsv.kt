@@ -1,6 +1,7 @@
 package com.clibeats.data.importer
 
 /** One song row from an Exportify playlist file. [artists] keeps Spotify's order (main artist first). */
+@kotlinx.serialization.Serializable
 data class SpotifySong(
     val title: String,
     val artists: List<String>,
@@ -13,6 +14,7 @@ data class SpotifySong(
 }
 
 /** A playlist read from one Exportify `.csv` file. */
+@kotlinx.serialization.Serializable
 data class SpotifyPlaylist(
     val name: String,
     val songs: List<SpotifySong>,

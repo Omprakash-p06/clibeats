@@ -26,53 +26,120 @@ import java.io.IOException
 class TrackUriResolver(
     private val streamResolver: dagger.Lazy<StreamResolver>,
     private val downloadedTrackDao: dagger.Lazy<DownloadedTrackDao>? = null,
+    private val pinnedTier: Lazy<com.clibeats.domain.model.StreamTier>? = null,
 ) : ResolvingDataSource.Resolver {
+    private val lastPlaceholderUri = ThreadLocal<Uri?>()
+
     override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
-        val uri = dataSpec.uri
-        if (uri.scheme != SCHEME) return dataSpec
-        val providerId = uri.getQueryParameter("p").orEmpty()
-        val trackId = uri.getQueryParameter("id") ?: throw IOException("Missing track id in $uri")
-        val title = uri.getQueryParameter("t").orEmpty()
-        val artist = uri.getQueryParameter("a").orEmpty()
-
-        val resolved =
-            runBlocking {
-                // 1. Check durable offline downloads
-                val downloads = downloadedTrackDao.takeUnless { isRecovery(uri) }
-                downloads?.get()?.getById(trackId)?.let { entity ->
-                    val file = File(entity.filePath)
-                    if (file.isFile && file.canRead() && file.length() > 0L) {
-                        return@runBlocking Uri.fromFile(file) to null
-                    }
-                }
-
-                // 2. Resolve stream URL + matching client User-Agent (eliminates CDN 403s)
-                runCatching {
-                    val startMs = System.currentTimeMillis()
-                    val track = placeholderTrack(trackId, providerId, title, artist)
-                    val resolver = streamResolver.get()
-                    resolver.cancelPrebuffer(trackId)
-                    resolver.resolve(track).streamUrl?.let { url ->
-                        val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
-                        com.clibeats.util.DiagnosticLogger.logResolveLatency(trackId, providerId, elapsed)
-                        resolver.rememberPlaybackBitrate(track, url)
-                        Uri.parse(url) to resolver.userAgentFor(track, url)
-                    }
-                }.getOrElse { error ->
-                    if (error is kotlinx.coroutines.CancellationException) throw error
-                    throw IOException("Stream resolution failed for $trackId", error)
-                }
-            } ?: throw IOException("No stream URL for $trackId")
-        val (resolvedUri, userAgent) = resolved
-        return if (userAgent != null && resolvedUri.scheme?.startsWith("http") == true) {
+        val placeholder = extractPlaceholderUri(dataSpec)
+        if (placeholder == null) {
+            lastPlaceholderUri.remove()
+            return attachDirectHttpHeaders(dataSpec)
+        }
+        lastPlaceholderUri.set(placeholder)
+        val (resolvedUri, mediaHeaders) = resolvePlaceholder(placeholder, dataSpec)
+        return if (mediaHeaders.isNotEmpty() && resolvedUri.scheme?.startsWith("http") == true) {
             dataSpec.buildUpon()
                 .setUri(resolvedUri)
-                .setHttpRequestHeaders(dataSpec.httpRequestHeaders + ("User-Agent" to userAgent))
+                .setHttpRequestHeaders(dataSpec.httpRequestHeaders + mediaHeaders)
                 .build()
         } else {
             dataSpec.withUri(resolvedUri)
         }
     }
+
+    private fun attachDirectHttpHeaders(dataSpec: DataSpec): DataSpec {
+        if (dataSpec.uri.scheme?.startsWith("http") != true) return dataSpec
+        val urlHeaders =
+            com.clibeats.data.provider.youtube.YouTubeMediaHeaders.headersFor(dataSpec.uri.toString())
+        val merged = urlHeaders + dataSpec.httpRequestHeaders
+        return if (merged != dataSpec.httpRequestHeaders) {
+            dataSpec.buildUpon().setHttpRequestHeaders(merged).build()
+        } else {
+            dataSpec
+        }
+    }
+
+    private fun resolvePlaceholder(
+        placeholder: Uri,
+        dataSpec: DataSpec,
+    ): Pair<Uri, Map<String, String>> {
+        val providerId = placeholder.getQueryParameter("p").orEmpty()
+        val trackId = placeholder.getQueryParameter("id") ?: throw IOException("Missing track id in $placeholder")
+        val title = placeholder.getQueryParameter("t").orEmpty()
+        val artist = placeholder.getQueryParameter("a").orEmpty()
+        val recovery = isRecovery(dataSpec.uri) || isRecovery(placeholder)
+
+        return runBlocking {
+            val downloads = downloadedTrackDao.takeUnless { recovery }
+            downloads?.get()?.getById(trackId)?.let { entity ->
+                val file = File(entity.filePath)
+                if (file.isFile && file.canRead() && file.length() > 0L) {
+                    return@runBlocking Uri.fromFile(file) to emptyMap()
+                }
+            }
+            resolveRemoteStream(trackId, providerId, title, artist, recovery, dataSpec.position)
+        } ?: throw IOException("No stream URL for $trackId")
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun resolveRemoteStream(
+        trackId: String,
+        providerId: String,
+        title: String,
+        artist: String,
+        recovery: Boolean,
+        position: Long,
+    ): Pair<Uri, Map<String, String>>? =
+        runCatching {
+            val startMs = System.currentTimeMillis()
+            val track = placeholderTrack(trackId, providerId, title, artist)
+            val resolver = streamResolver.get()
+            resolver.cancelPrebuffer(trackId)
+            resolver.resolveAtTier(track, pinnedTier?.value).streamUrl?.let { url ->
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+                com.clibeats.util.DiagnosticLogger.logResolveLatency(trackId, providerId, elapsed)
+                if (!recovery && !resolver.rememberPlaybackBitrate(track, url, pinnedTier?.value)) {
+                    if (position == 0L) {
+                        resolver.evictFailedStream(track.id)
+                        resolver.rememberPlaybackBitrate(track, url, pinnedTier?.value)
+                    } else {
+                        throw StreamVariantChanged()
+                    }
+                }
+                Uri.parse(url) to resolver.mediaHeadersFor(track, url)
+            }
+        }.getOrElse { error -> throwLookupError(error) }
+
+    /**
+     * Never report transient, IP-locked signed `googlevideo.com` URLs back to Media3's
+     * [androidx.media3.datasource.cache.CacheDataSource] as `exo_redir`: keeping the stable
+     * `clibeats://track?...` URI ensures every uncached seek or post-handoff open re-enters
+     * [resolveDataSpec] (returning cached fresh URLs in 0 ms or refreshing expired/handoff URLs).
+     */
+    override fun resolveReportedUri(uri: Uri): Uri =
+        if (uri.scheme == "http" || uri.scheme == "https") {
+            lastPlaceholderUri.get() ?: uri
+        } else {
+            uri
+        }
+
+    private fun throwLookupError(error: Throwable): Nothing =
+        when (error) {
+            is kotlinx.coroutines.CancellationException, is StreamVariantChanged -> throw error
+            else -> throw StreamLookupFailed(error)
+        }
+
+    private fun extractPlaceholderUri(dataSpec: DataSpec): Uri? =
+        if (dataSpec.uri.scheme == SCHEME) {
+            dataSpec.uri
+        } else {
+            dataSpec.key
+                ?.takeIf { it.startsWith("$SCHEME://") }
+                ?.substringBefore('#')
+                ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                ?.takeIf { it.scheme == SCHEME }
+        }
 
     companion object {
         const val SCHEME = "clibeats"

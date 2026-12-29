@@ -22,8 +22,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // CI passes -PversionName=1.2.3 -PversionCode=10203 from the git tag (major*10000 + minor*100 + patch).
-        versionCode = providers.gradleProperty("versionCode").orElse("22000").get().toInt()
-        versionName = providers.gradleProperty("versionName").orElse("2.20.0").get()
+        versionCode = providers.gradleProperty("versionCode").orElse("22001").get().toInt()
+        versionName = providers.gradleProperty("versionName").orElse("2.20.1").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -113,9 +113,19 @@ detekt {
 }
 
 tasks.withType<Test>().configureEach {
+    val localSdkDir =
+        rootProject.file("local.properties")
+            .takeIf { it.isFile }
+            ?.readLines()
+            ?.firstOrNull { it.trimStart().startsWith("sdk.dir=") }
+            ?.substringAfter("=")
+            ?.trim()
+            ?.replace("\\:", ":")
+            ?.replace("\\\\", "\\")
     val androidHome =
         System.getenv("ANDROID_HOME")
             ?: System.getenv("ANDROID_SDK_ROOT")
+            ?: localSdkDir
             ?: "C:\\Android\\Sdk"
     environment("ANDROID_HOME", androidHome)
     environment("ANDROID_SDK_ROOT", androidHome)

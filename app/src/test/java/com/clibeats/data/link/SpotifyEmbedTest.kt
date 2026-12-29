@@ -54,4 +54,41 @@ class SpotifyEmbedTest {
     fun pageWithoutData_isNull() {
         assertThat(SpotifyEmbed.parse("<html>Page not found</html>")).isNull()
     }
+
+    @Test
+    fun extractsAnonymousAccessTokenAndParsesPathfinderPage() {
+        val html =
+            "<html><script id=\"__NEXT_DATA__\" type=\"application/json\">" +
+                "{\"props\":{\"pageProps\":{\"state\":{\"settings\":" +
+                "{\"session\":{\"accessToken\":\"anon-tok-123\"}}}}}}</script></html>"
+        assertThat(SpotifyEmbed.extractAccessToken(html)).isEqualTo("anon-tok-123")
+
+        val pathfinderJson =
+            """
+            {
+              "data": {
+                "playlistV2": {
+                  "content": {
+                    "totalCount": 120,
+                    "items": [
+                      {
+                        "itemV2": {
+                          "data": {
+                            "name": "Track 101",
+                            "albumOfTrack": { "name": "Deluxe" },
+                            "artists": { "items": [{ "profile": { "name": "Artist One" } }] },
+                            "trackDuration": { "totalMilliseconds": 215000 }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        val page = requireNotNull(SpotifyEmbed.parsePathfinderPage(pathfinderJson))
+        assertThat(page.totalCount).isEqualTo(120)
+        assertThat(page.songs).containsExactly(SpotifySong("Track 101", listOf("Artist One"), "Deluxe", 215_000L))
+    }
 }

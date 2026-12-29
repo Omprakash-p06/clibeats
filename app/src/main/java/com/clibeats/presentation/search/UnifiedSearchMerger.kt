@@ -6,9 +6,10 @@ import com.clibeats.domain.model.CollectionKind
 import com.clibeats.domain.model.HomeItem
 import com.clibeats.domain.model.Playlist
 import com.clibeats.domain.model.Track
+import com.clibeats.domain.search.LocalTrackMatcher
 
 /**
- * Pure relevance ranking and merging for Unified Search.
+ * Pure presentation-layer relevance ranking and merging for Unified Search.
  * - Local matches always appear first, ranked by relevance within local results.
  * - Online matches appear immediately underneath in their provider relevance order.
  * - Cross-provider duplicates are NEVER suppressed: identical recordings available locally and online
@@ -19,22 +20,20 @@ internal object UnifiedSearchMerger {
     const val LOCAL_PROVIDER_ID = "local"
     const val LOCAL_PLAYLIST_PREFIX = "local_playlist:"
 
-    private val NON_ALNUM = Regex("[^\\p{L}\\p{N}\\s]")
-    private val WHITESPACE = Regex("\\s+")
-
     /** Stable provider-scoped key preventing Compose key collisions across providers. */
     fun stableTrackKey(track: Track): String = "${track.providerId}:${track.id}"
 
-    /** Ranks local tracks by query relevance (exact/prefix/token title matches first, then artist/album). */
+    /** Ranks local tracks by normalized query relevance (exact/prefix/token/compact title, then artist/album). */
     fun rankLocalTracks(
         query: String,
         tracks: List<Track>,
     ): List<Track> {
-        val needle = normalizeText(query)
+        val needle = LocalTrackMatcher.normalize(query)
         if (needle.isEmpty() || tracks.size <= 1) return tracks
+        val compactNeedle = LocalTrackMatcher.compact(needle)
         val tokens = needle.split(' ').filter { it.isNotEmpty() }
         return tracks.sortedWith(
-            compareBy<Track> { trackRelevanceBucket(needle, tokens, it) }
+            compareBy<Track> { trackRelevanceBucket(needle, compactNeedle, tokens, it) }
                 .thenBy { it.title.lowercase() }
                 .thenBy { it.artist.lowercase() },
         )
@@ -61,13 +60,17 @@ internal object UnifiedSearchMerger {
         playlists: List<Playlist>,
         covers: Map<String, String?>,
     ): List<HomeItem.Collection> {
-        val needle = normalizeText(query)
+        val needle = LocalTrackMatcher.normalize(query)
+        val compactNeedle = LocalTrackMatcher.compact(needle)
         if (needle.length < 2) return emptyList()
         val tokens = needle.split(' ').filter { it.isNotEmpty() }
         return playlists
             .mapNotNull { playlist ->
-                val norm = normalizeText(playlist.name)
-                val bucket = textMatchBucket(needle, tokens, norm) ?: return@mapNotNull null
+                val norm = LocalTrackMatcher.normalize(playlist.name)
+                val compact = LocalTrackMatcher.compact(norm)
+                val bucket =
+                    LocalTrackMatcher.fieldMatchBucket(needle, compactNeedle, tokens, norm, compact)
+                        ?: return@mapNotNull null
                 bucket to playlist
             }
             .sortedWith(compareBy<Pair<Int, Playlist>> { it.first }.thenBy { it.second.name.lowercase() })
@@ -93,38 +96,22 @@ internal object UnifiedSearchMerger {
 
     private fun trackRelevanceBucket(
         needle: String,
+        compactNeedle: String,
         tokens: List<String>,
         track: Track,
     ): Int {
-        val title = normalizeText(track.title)
-        val artist = normalizeText(track.artist)
-        val album = normalizeText(track.album)
-        val titleBucket = textMatchBucket(needle, tokens, title)
+        val nt = LocalTrackMatcher.normalize(track.title)
+        val na = LocalTrackMatcher.normalize(track.artist)
+        val nb = LocalTrackMatcher.normalize(track.album)
+        val titleBucket =
+            LocalTrackMatcher.fieldMatchBucket(needle, compactNeedle, tokens, nt, LocalTrackMatcher.compact(nt))
         if (titleBucket != null) return titleBucket
-        val artistBucket = textMatchBucket(needle, tokens, artist)
+        val artistBucket =
+            LocalTrackMatcher.fieldMatchBucket(needle, compactNeedle, tokens, na, LocalTrackMatcher.compact(na))
         if (artistBucket != null) return 10 + artistBucket
-        val albumBucket = textMatchBucket(needle, tokens, album)
+        val albumBucket =
+            LocalTrackMatcher.fieldMatchBucket(needle, compactNeedle, tokens, nb, LocalTrackMatcher.compact(nb))
         if (albumBucket != null) return 20 + albumBucket
         return 30
-    }
-
-    private fun textMatchBucket(
-        needle: String,
-        tokens: List<String>,
-        haystack: String,
-    ): Int? {
-        if (haystack.isEmpty()) return null
-        return when {
-            haystack == needle -> 0
-            haystack.startsWith(needle) -> 1
-            haystack.split(' ').any { it == needle } -> 2
-            tokens.size > 1 && tokens.all { haystack.contains(it) } -> 3
-            haystack.contains(needle) -> 4
-            else -> null
-        }
-    }
-
-    private fun normalizeText(value: String): String {
-        return NON_ALNUM.replace(value.lowercase(), " ").replace(WHITESPACE, " ").trim()
     }
 }

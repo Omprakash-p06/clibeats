@@ -108,14 +108,12 @@ class AppPreferences
             val UPDATE_DOWNLOAD_VERSION = stringPreferencesKey("update_download_version")
             val UPDATE_DOWNLOAD_SHA256 = stringPreferencesKey("update_download_sha256")
             val MIRROR_BACKUPS_TO_DOWNLOADS = booleanPreferencesKey("mirror_backups_to_downloads")
-            val LOCK_MOTION = booleanPreferencesKey("lock_motion")
             val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
             val EQ_PRESET = stringPreferencesKey("eq_preset")
             val EQ_GAINS_DB = stringPreferencesKey("eq_gains_db")
             val EQ_PREAMP_DB = floatPreferencesKey("eq_preamp_db")
             val WIDGET_STYLE = stringPreferencesKey("widget_style")
             val WIDGET_OPACITY_PERCENT = intPreferencesKey("widget_opacity_percent")
-            val IMPORTANT_FEEDBACK = booleanPreferencesKey("important_feedback")
             val ANIMATED_COVERS = booleanPreferencesKey("animated_covers")
             val ANIMATED_BACKGROUND = booleanPreferencesKey("animated_background")
         }
@@ -517,29 +515,17 @@ class AppPreferences
             dataStore.edit { it[Keys.BATTERY_SAVER] = on }
         }
 
-        val importantFeedback = dataStore.data.map { it[Keys.IMPORTANT_FEEDBACK] ?: false }
-
-        suspend fun setImportantFeedback(on: Boolean) {
-            dataStore.edit { it[Keys.IMPORTANT_FEEDBACK] = on }
-        }
-
         val animatedCovers: Flow<Boolean> = dataStore.data.map { it[Keys.ANIMATED_COVERS] ?: true }
 
         suspend fun setAnimatedCovers(on: Boolean) {
             dataStore.edit { it[Keys.ANIMATED_COVERS] = on }
         }
 
-        /** Sync and blur Now Playing's background with animated album art when available. */
-        val animatedBackground: Flow<Boolean> = dataStore.data.map { it[Keys.ANIMATED_BACKGROUND] ?: true }
+        /** Sync and blur Now Playing's background with animated album art when available (off by default). */
+        val animatedBackground: Flow<Boolean> = dataStore.data.map { it[Keys.ANIMATED_BACKGROUND] ?: false }
 
         suspend fun setAnimatedBackground(on: Boolean) {
             dataStore.edit { it[Keys.ANIMATED_BACKGROUND] = on }
-        }
-
-        val lockMotion: Flow<Boolean> = dataStore.data.map { it[Keys.LOCK_MOTION] ?: true }
-
-        suspend fun setLockMotion(on: Boolean) {
-            dataStore.edit { it[Keys.LOCK_MOTION] = on }
         }
 
         /** Settings → Equalizer: on/off, preset, per-band gains and pre-amp, restored with backups. */

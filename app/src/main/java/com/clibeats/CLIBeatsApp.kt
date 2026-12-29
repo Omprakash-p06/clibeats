@@ -25,16 +25,29 @@ class CLIBeatsApp :
 
     @Inject lateinit var widgetUpdateCoordinator: WidgetUpdateCoordinator
 
-    @Inject lateinit var lockWallpaperController: com.clibeats.playback.lockscreen.LockWallpaperController
+    @Inject lateinit var networkMonitor: com.clibeats.data.network.NetworkMonitor
+
+    @Inject lateinit var networkHandoffCoordinator: com.clibeats.data.network.NetworkHandoffCoordinator
+
+    // Eagerly initialize audio controllers at app startup so cold-starting PlaybackService
+    // after tapping a song never mutates ExoPlayer's trackSelectionParameters mid-playback.
+    @Inject lateinit var audioOffloadController: com.clibeats.playback.AudioOffloadController
+
+    @Inject lateinit var equalizerController: com.clibeats.playback.EqualizerController
+
+    @Inject lateinit var automixController: com.clibeats.playback.AutomixController
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
-        // Before any YouTube request: charts and results follow the country the phone is in.
+        // Before any YouTube request: charts and results follow the country the phone is in,
+        // and YouTube API + googlevideo share consistent per-network IP address family pinning.
         com.clibeats.data.provider.dto.UserLocale.detectFrom(this)
+        com.clibeats.data.network.YouTubeAddressFamily.install(this)
+        com.clibeats.data.network.YouTubeAddressFamily.networkKey = { networkMonitor.activeNetworkKey() }
+        networkHandoffCoordinator.start()
         widgetUpdateCoordinator.startIfWidgetsPlaced()
-        lockWallpaperController.start()
         // Daily, silent safety net so an uninstall/reinstall doesn't lose the library.
         appScope.launch { runCatching { snapshotManager.snapshotIfDue() } }
     }

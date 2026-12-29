@@ -1,4 +1,4 @@
-@file:Suppress("ForbiddenImport", "ktlint:standard:function-naming", "TooManyFunctions", "ReturnCount")
+@file:Suppress("ForbiddenImport", "ktlint:standard:function-naming", "TooManyFunctions")
 
 package com.clibeats.presentation.search
 
@@ -6,13 +6,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.clibeats.data.home.HomeFeedRepository
 import com.clibeats.data.network.NetworkMonitor
-import com.clibeats.data.network.recoverOnConnection
 import com.clibeats.data.preferences.AppPreferences
 import com.clibeats.domain.model.HomeItem
 import com.clibeats.domain.model.Track
 import com.clibeats.domain.provider.MusicProvider
 import com.clibeats.domain.provider.ProviderRegistry
-import com.clibeats.domain.provider.ProviderResult
 import com.clibeats.domain.repository.PlaybackRepository
 import com.clibeats.domain.repository.PlaylistRepository
 import com.clibeats.playback.StreamResolver
@@ -27,37 +25,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-private const val ONLINE_DEBOUNCE_MS = 300L
-private const val MIN_QUERY_LENGTH = 2
-private const val WARM_TRACKS_COUNT = 8
-
-private data class LocalTrackSnapshot(
-    val query: String,
-    val tracks: List<Track>,
-    val done: Boolean,
-)
-
-private data class OnlineTrackSnapshot(
-    val query: String,
-    val tracks: List<Track> = emptyList(),
-    val loading: Boolean = false,
-    val error: String? = null,
-)
-
+/**
+ * Unified Search backed by independent engines ([LocalSearchEngine], [OnlineSearchEngine],
+ * [OnlinePlaylistSearchEngine]) combined only at the presentation layer into one continuous list.
+ */
 @Suppress("LongParameterList")
 @HiltViewModel
 class SearchViewModel
@@ -72,12 +54,6 @@ class SearchViewModel
         private val notices: Notices = Notices(),
         private val network: NetworkMonitor? = null,
     ) : ViewModel() {
-        private val retries = MutableStateFlow(0)
-
-        fun retrySearch() {
-            retries.value++
-        }
-
         private val _query = MutableStateFlow("")
         val query: StateFlow<String> = _query.asStateFlow()
 
@@ -87,7 +63,17 @@ class SearchViewModel
         val playlistsExpanded: StateFlow<Boolean> = _playlistsExpanded.asStateFlow()
 
         fun togglePlaylistsExpanded() {
+            if (lastTrimmedQuery.length < SEARCH_MIN_QUERY_LENGTH) return
             _playlistsExpanded.value = !_playlistsExpanded.value
+            if (!_playlistsExpanded.value) {
+                if (!playlistEngine.state.value.completed) playlistEngine.clear()
+            } else if (playlistEngine.state.value.query != lastTrimmedQuery) {
+                playlistEngine.search(lastTrimmedQuery, debounceMs = 0L)
+            }
+        }
+
+        fun retryPlaylists() {
+            if (_playlistsExpanded.value) playlistEngine.recoverIfIncomplete()
         }
 
         private val localProvider: MusicProvider? =
@@ -99,137 +85,61 @@ class SearchViewModel
                 ?: providerRegistry.defaultProvider()
                     .takeUnless { it.providerId == UnifiedSearchMerger.LOCAL_PROVIDER_ID }
 
+        private val localEngine = LocalSearchEngine(viewModelScope, localProvider)
+        private val onlineEngine = OnlineSearchEngine(viewModelScope, onlineProvider, streamResolver)
+        private val playlistEngine = OnlinePlaylistSearchEngine(viewModelScope, homeFeedRepository)
+
         private val autoplayEnabled: StateFlow<Boolean> =
             appPreferences.autoplayEnabled
                 .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
-        /** Plays the tapped result from the unified list with the rest queued after it when autoplay is off. */
-        fun onPlay(
-            tracks: List<Track>,
-            index: Int,
-        ) {
-            if (index !in tracks.indices) return
-            val picked = tracks[index]
-            if (autoplayEnabled.value) {
-                playbackRepository.playFrom(listOf(picked), 0, SOURCE)
-            } else {
-                playbackRepository.playFrom(tracks, index, SOURCE)
-            }
-            viewModelScope.launch { appPreferences.addRecentSearchTrack(picked) }
-        }
-
-        private val trimmedQuery: Flow<String> =
-            _query.map { it.trim() }.distinctUntilChanged()
-
-        @Suppress("OPT_IN_USAGE")
-        private val localTrackSearch: Flow<LocalTrackSnapshot> =
-            combine(trimmedQuery, retries) { q, _ -> q }
-                .flatMapLatest { q ->
-                    if (q.length < MIN_QUERY_LENGTH) {
-                        flowOf(LocalTrackSnapshot(q, emptyList(), done = true))
-                    } else if (localProvider == null) {
-                        flowOf(LocalTrackSnapshot(q, emptyList(), done = true))
-                    } else {
-                        flow {
-                            val found =
-                                when (val result = localProvider.search(q)) {
-                                    is ProviderResult.Success -> result.data
-                                    else -> emptyList()
-                                }
-                            emit(LocalTrackSnapshot(q, found, done = true))
-                        }
-                    }
-                }
-
-        @Suppress("OPT_IN_USAGE")
-        private val onlineTrackSearch: Flow<OnlineTrackSnapshot> =
-            trimmedQuery
-                .debounce(ONLINE_DEBOUNCE_MS)
-                .distinctUntilChanged()
-                .combine(retries) { q, _ -> q }
-                .flatMapLatest { q ->
-                    val provider = onlineProvider
-                    if (q.length < MIN_QUERY_LENGTH || provider == null) {
-                        flowOf(OnlineTrackSnapshot(q))
-                    } else {
-                        channelFlow {
-                            recoverOnConnection(
-                                network?.connections,
-                                { send(OnlineTrackSnapshot(q, error = "Search unavailable")) },
-                            ) {
-                                send(OnlineTrackSnapshot(q, loading = true))
-                                when (val result = provider.search(q)) {
-                                    is ProviderResult.Success -> {
-                                        send(OnlineTrackSnapshot(q, tracks = result.data))
-                                        launch { streamResolver?.warmTracks(result.data, WARM_TRACKS_COUNT) }
-                                        true
-                                    }
-                                    else -> {
-                                        val error = result as? ProviderResult.Error
-                                        send(OnlineTrackSnapshot(q, error = error?.message ?: "Search unavailable"))
-                                        false
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }.onStart { emit(OnlineTrackSnapshot("")) }
+        internal val playlistStatus = playlistEngine.state
+        private var lastTrimmedQuery: String = ""
 
         val searchResults: StateFlow<SearchUiState> =
-            combine(trimmedQuery, localTrackSearch, onlineTrackSearch) { q, local, online ->
-                buildUnifiedState(q, local, online)
+            combine(_query, localEngine.state, onlineEngine.state) { raw, local, online ->
+                buildUnifiedState(raw.trim(), local, online)
             }.stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5_000L),
+                started = SharingStarted.Eagerly,
                 initialValue = SearchUiState.Idle,
             )
 
-        private fun buildUnifiedState(
-            query: String,
-            local: LocalTrackSnapshot,
-            online: OnlineTrackSnapshot,
-        ): SearchUiState {
-            if (query.length < MIN_QUERY_LENGTH) return SearchUiState.Idle
-            val localMatches = if (local.query == query) local.tracks else emptyList()
-            val localReady = local.query == query && local.done
-            val onlineMatchesQuery = online.query == query
-            val onlineTracks = if (onlineMatchesQuery) online.tracks else emptyList()
-            val onlineLoading = onlineProvider != null && (!onlineMatchesQuery || online.loading)
-            val onlineError = if (onlineMatchesQuery) online.error else null
+        private val trimmedQueryFlow: Flow<String> =
+            _query.map { it.trim() }.distinctUntilChanged()
 
-            val merged = UnifiedSearchMerger.mergeTracks(query, localMatches, onlineTracks)
-            return when {
-                merged.isNotEmpty() ->
-                    SearchUiState.Success(
-                        tracks = merged,
-                        onlineLoading = onlineLoading,
-                        onlineError = onlineError,
-                    )
-                onlineLoading || !localReady -> SearchUiState.Loading
-                onlineError != null -> SearchUiState.Error(onlineError)
-                else -> SearchUiState.Success(emptyList())
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        private val localPlaylistMatches: Flow<Pair<String, List<HomeItem.Collection>>> =
+            _playlistsExpanded.flatMapLatest { expanded ->
+                if (!expanded) return@flatMapLatest flowOf("" to emptyList())
+                combine(
+                    trimmedQueryFlow,
+                    playlistRepository?.getAllPlaylistsAsFlow() ?: flowOf(emptyList()),
+                    playlistRepository?.getPlaylistCoversAsFlow() ?: flowOf(emptyMap()),
+                ) { q, playlists, covers ->
+                    q to UnifiedSearchMerger.filterLocalPlaylists(q, playlists, covers)
+                }
             }
-        }
 
-        fun onQueryChange(query: String) {
-            if (query.trim() != _query.value.trim()) {
-                _playlistsExpanded.value = false
-            }
-            _query.value = query
-        }
-
-        fun clearQuery() {
-            _playlistsExpanded.value = false
-            _query.value = ""
-        }
-
-        fun rememberPick(track: Track) {
-            viewModelScope.launch { appPreferences.addRecentSearchTrack(track) }
-        }
+        /** Combined matching local and online playlists (collapsed by default in the UI). */
+        val playlistResults: StateFlow<List<HomeItem.Collection>> =
+            combine(trimmedQueryFlow, localPlaylistMatches, playlistEngine.state) { q, local, online ->
+                if (q.length < SEARCH_MIN_QUERY_LENGTH) {
+                    emptyList()
+                } else {
+                    val localList = if (local.first == q) local.second else emptyList()
+                    val onlineList = if (online.query == q) online.playlists else emptyList()
+                    UnifiedSearchMerger.mergePlaylists(localList, onlineList)
+                }
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
         val recentSearches: StateFlow<List<Track>> =
             appPreferences.recentSearchTracks
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+        private val _opened = MutableStateFlow<OpenedCollection?>(null)
+        val opened: StateFlow<OpenedCollection?> = _opened.asStateFlow()
+        private var openJob: Job? = null
 
         init {
             if (streamResolver != null) {
@@ -241,6 +151,62 @@ class SearchViewModel
                     }
                 }
             }
+            network?.connections?.let { connections ->
+                viewModelScope.launch {
+                    connections.drop(1).collect {
+                        onlineEngine.recoverIfIncomplete()
+                        retryPlaylists()
+                    }
+                }
+            }
+        }
+
+        fun onQueryChange(query: String) {
+            val trimmed = query.trim()
+            val queryChanged = trimmed != lastTrimmedQuery
+            _query.value = query
+            if (!queryChanged) return
+            lastTrimmedQuery = trimmed
+            _playlistsExpanded.value = false
+            localEngine.search(trimmed)
+            onlineEngine.search(trimmed)
+            playlistEngine.clear()
+        }
+
+        fun clearQuery() {
+            lastTrimmedQuery = ""
+            _playlistsExpanded.value = false
+            _query.value = ""
+            localEngine.clear()
+            onlineEngine.clear()
+            playlistEngine.clear()
+        }
+
+        /** Retries ONLY online search (and incomplete online playlists) — never touches local results. */
+        fun retrySearch() {
+            if (lastTrimmedQuery.length < SEARCH_MIN_QUERY_LENGTH) return
+            onlineEngine.retry()
+            retryPlaylists()
+        }
+
+        /** Plays the tapped result from the unified list with the rest queued after it when autoplay is off. */
+        fun onPlay(
+            tracks: List<Track>,
+            index: Int,
+        ) {
+            if (index !in tracks.indices) return
+            onlineEngine.cancelWarmup()
+            val picked = tracks[index]
+            if (autoplayEnabled.value) {
+                playbackRepository.playFrom(listOf(picked), 0, SOURCE)
+            } else {
+                playbackRepository.playFrom(tracks, index, SOURCE)
+            }
+            viewModelScope.launch { appPreferences.addRecentSearchTrack(picked) }
+        }
+
+        fun rememberPick(track: Track) {
+            viewModelScope.launch { appPreferences.addRecentSearchTrack(track) }
         }
 
         fun clearRecentSearches() {
@@ -254,71 +220,26 @@ class SearchViewModel
             index: Int,
         ) = onPlay(tracks, index)
 
-        private val localPlaylistMatches: Flow<Pair<String, List<HomeItem.Collection>>> =
-            combine(
-                trimmedQuery,
-                playlistRepository?.getAllPlaylistsAsFlow() ?: flowOf(emptyList()),
-                playlistRepository?.getPlaylistCoversAsFlow() ?: flowOf(emptyMap()),
-            ) { q, playlists, covers ->
-                q to UnifiedSearchMerger.filterLocalPlaylists(q, playlists, covers)
-            }
-
-        @Suppress("OPT_IN_USAGE")
-        private val onlinePlaylistMatches: Flow<Pair<String, List<HomeItem.Collection>>> =
-            trimmedQuery
-                .debounce(ONLINE_DEBOUNCE_MS)
-                .distinctUntilChanged()
-                .combine(retries) { q, _ -> q }
-                .flatMapLatest { q ->
-                    val repo = homeFeedRepository
-                    if (q.length < MIN_QUERY_LENGTH || repo == null) {
-                        flowOf(q to emptyList<HomeItem.Collection>())
-                    } else {
-                        channelFlow<Pair<String, List<HomeItem.Collection>>> {
-                            send(q to emptyList())
-                            recoverOnConnection(network?.connections, {}) {
-                                val results = repo.searchPlaylists(q)
-                                send(q to results.orEmpty())
-                                results != null
-                            }
-                        }
-                    }
-                }.onStart { emit("" to emptyList()) }
-
-        /** Combined matching local and online playlists (collapsed by default in the UI). */
-        val playlistResults: StateFlow<List<HomeItem.Collection>> =
-            combine(trimmedQuery, localPlaylistMatches, onlinePlaylistMatches) { q, local, online ->
-                if (q.length < MIN_QUERY_LENGTH) {
-                    emptyList()
-                } else {
-                    val localList = if (local.first == q) local.second else emptyList()
-                    val onlineList = if (online.first == q) online.second else emptyList()
-                    UnifiedSearchMerger.mergePlaylists(localList, onlineList)
-                }
-            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
-
-        private val _opened = MutableStateFlow<OpenedCollection?>(null)
-        val opened: StateFlow<OpenedCollection?> = _opened.asStateFlow()
-        private var openJob: Job? = null
-
         fun openPlaylist(item: HomeItem.Collection) {
             openJob?.cancel()
             if (item.browseId.startsWith(UnifiedSearchMerger.LOCAL_PLAYLIST_PREFIX)) {
                 val id = item.browseId.removePrefix(UnifiedSearchMerger.LOCAL_PLAYLIST_PREFIX)
-                val repo = playlistRepository ?: return
-                openJob =
-                    viewModelScope.launch {
-                        val tracks =
-                            runCatching { repo.getSongsForPlaylistAsFlow(id).first() }.getOrDefault(emptyList())
-                        _opened.value = OpenedCollection(item, tracks = tracks, title = item.title)
-                    }
-                return
-            }
-            val repo = homeFeedRepository ?: return
-            openJob =
-                _opened.loadCollection(viewModelScope, repo, network, item) {
-                    streamResolver?.warmTracks(it, WARM_RECENT_COUNT)
+                playlistRepository?.let { repo ->
+                    openJob =
+                        viewModelScope.launch {
+                            val tracks =
+                                runCatching { repo.getSongsForPlaylistAsFlow(id).first() }.getOrDefault(emptyList())
+                            _opened.value = OpenedCollection(item, tracks = tracks, title = item.title)
+                        }
                 }
+            } else {
+                homeFeedRepository?.let { repo ->
+                    openJob =
+                        _opened.loadCollection(viewModelScope, repo, network, item) {
+                            streamResolver?.warmTracks(it, WARM_RECENT_COUNT)
+                        }
+                }
+            }
         }
 
         fun closePlaylist() {
@@ -340,6 +261,33 @@ class SearchViewModel
         ) {
             val repo = playlistRepository ?: return
             viewModelScope.launch { notices.addSongs(repo, tracks, newName = name) }
+        }
+
+        private fun buildUnifiedState(
+            query: String,
+            local: LocalTrackSnapshot,
+            online: OnlineTrackSnapshot,
+        ): SearchUiState {
+            if (query.length < SEARCH_MIN_QUERY_LENGTH) return SearchUiState.Idle
+            val localMatches = if (local.query == query) local.tracks else emptyList()
+            val localReady = local.query == query && local.done
+            val onlineMatchesQuery = online.query == query
+            val onlineTracks = if (onlineMatchesQuery) online.tracks else emptyList()
+            val onlineLoading = onlineEngine.hasProvider && (!onlineMatchesQuery || online.loading)
+            val onlineError = if (onlineMatchesQuery) online.error else null
+
+            val merged = UnifiedSearchMerger.mergeTracks(query, localMatches, onlineTracks)
+            return when {
+                merged.isNotEmpty() ->
+                    SearchUiState.Success(
+                        tracks = merged,
+                        onlineLoading = onlineLoading,
+                        onlineError = onlineError,
+                    )
+                onlineLoading || !localReady -> SearchUiState.Loading
+                onlineError != null -> SearchUiState.Error(onlineError)
+                else -> SearchUiState.Success(emptyList())
+            }
         }
 
         private companion object {

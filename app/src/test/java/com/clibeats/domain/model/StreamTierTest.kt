@@ -30,4 +30,38 @@ class StreamTierTest {
         assertThat(streamTierFor(false, high, auto, false, null)).isEqualTo(StreamTier.MEDIUM)
         assertThat(streamTierFor(false, high, auto, true, 20_000)).isEqualTo(StreamTier.LOW)
     }
+
+    @Test
+    fun `auto uses observed streaming throughput instead of trusting inflated link speed`() {
+        assertThat(
+            streamTierFor(
+                unmetered = true,
+                wifi = auto,
+                mobile = auto,
+                dataSaver = false,
+                downstreamKbps = 50_000,
+                observedThroughputKbps = 400,
+            ),
+        ).isEqualTo(StreamTier.LOW)
+        assertThat(
+            streamTierFor(
+                unmetered = false,
+                wifi = high,
+                mobile = auto,
+                dataSaver = false,
+                downstreamKbps = 25_000,
+                observedThroughputKbps = 2_000,
+            ),
+        ).isEqualTo(StreamTier.MEDIUM)
+        assertThat(
+            streamTierFor(
+                unmetered = false,
+                wifi = high,
+                mobile = auto,
+                dataSaver = false,
+                downstreamKbps = 800,
+                observedThroughputKbps = 12_000,
+            ),
+        ).isEqualTo(StreamTier.HIGH)
+    }
 }

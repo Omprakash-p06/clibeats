@@ -1,4 +1,4 @@
-@file:Suppress("ForbiddenImport")
+@file:Suppress("ForbiddenImport", "LargeClass")
 
 package com.clibeats.presentation.home
 
@@ -7,6 +7,7 @@ import com.clibeats.data.home.HomeLanguage
 import com.clibeats.data.home.LocalHome
 import com.clibeats.data.home.LocalHomeRepository
 import com.clibeats.data.network.NetworkMonitor
+import com.clibeats.domain.model.ExploreSection
 import com.clibeats.domain.model.HomeFeed
 import com.clibeats.domain.model.HomeItem
 import com.clibeats.domain.model.HomeMood
@@ -15,6 +16,7 @@ import com.clibeats.domain.model.Track
 import com.clibeats.domain.provider.MusicProvider
 import com.clibeats.domain.provider.ProviderRegistry
 import com.clibeats.domain.provider.ProviderResult
+import com.clibeats.domain.repository.HistoryRepository
 import com.clibeats.playback.StreamResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -28,7 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Coordinates home feed loading, caching, retry, local fallback, and collection preview state.
+ * Coordinates home feed loading, caching, retry, local fallback, Explore recommendations, and collection preview state.
  */
 @Suppress("LongParameterList")
 internal class HomeFeedCoordinator(
@@ -37,15 +39,20 @@ internal class HomeFeedCoordinator(
     private val streamResolver: StreamResolver? = null,
     private val homeFeedRepository: HomeFeedRepository? = null,
     private val localHomeRepository: LocalHomeRepository? = null,
+    private val historyRepository: HistoryRepository? = null,
 ) {
     private val trendingCache = mutableMapOf<String, List<Track>>()
     private val feedCache = mutableMapOf<String, HomeFeed>()
     private var yourCollections: Map<String, List<Track>> = emptyMap()
     private var yourShelves: List<HomeShelf> = emptyList()
+    private var exploreCollections: Map<String, List<Track>> = emptyMap()
+    private var lastOnlineHome: LocalHome? = null
+    private var lastLanguages: Set<HomeLanguage> = emptySet()
     private var yourReshuffles = 0
     private var localReshuffles = 0
     private var loadJob: Job? = null
     private var feedJob: Job? = null
+    private var exploreJob: Job? = null
     private var localJob: Job? = null
     private var libraryWatch: Job? = null
     private var openJob: Job? = null
@@ -56,6 +63,8 @@ internal class HomeFeedCoordinator(
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
     private val _feed = MutableStateFlow<FeedState?>(null)
     val feed: StateFlow<FeedState?> = _feed.asStateFlow()
+    private val _explore = MutableStateFlow(ExploreSection())
+    val explore: StateFlow<ExploreSection> = _explore.asStateFlow()
     private val _selectedMood = MutableStateFlow<HomeMood?>(null)
     val selectedMood: StateFlow<HomeMood?> = _selectedMood.asStateFlow()
     private val _moods = MutableStateFlow<List<HomeMood>>(emptyList())
@@ -70,7 +79,26 @@ internal class HomeFeedCoordinator(
     }
 
     fun clearFeed() {
+        exploreJob?.cancel()
+        _explore.value = ExploreSection()
         _feed.value = null
+    }
+
+    /** Recovers a failed or stalled Home feed / mood on validated network handoff without reloading loaded feeds. */
+    fun recoverIfIncomplete(
+        scope: CoroutineScope,
+        languages: Set<HomeLanguage>,
+    ) {
+        val failedOrStuck =
+            _feed.value is FeedState.MoodFailed ||
+                _uiState.value is HomeUiState.Error ||
+                (_feed.value == null && _uiState.value is HomeUiState.Loading)
+        if (!failedOrStuck) return
+        if (homeFeedRepository != null) {
+            showFeed(scope, languages, force = false)
+        } else {
+            showTrending(scope, YOUTUBE_ID, force = false)
+        }
     }
 
     fun toggleMood(
@@ -89,6 +117,7 @@ internal class HomeFeedCoordinator(
     ) {
         if (homeFeedRepository == null) return
         localJob?.cancel()
+        lastLanguages = languages
         val params = _selectedMood.value?.params
         val key = "${params.orEmpty()}|${languages.map { it.name }.sorted().joinToString(",")}"
         feedJob?.cancel()
@@ -96,6 +125,9 @@ internal class HomeFeedCoordinator(
         if (cached != null && !force) {
             _isRefreshing.value = false
             _feed.value = FeedState.Loaded(cached)
+            if (params == null && _explore.value.isEmpty) {
+                refreshExploreSection(scope, cached, languages, forceRefresh = false)
+            }
             return
         }
         val keepShown = force && _feed.value is FeedState.Loaded
@@ -104,7 +136,7 @@ internal class HomeFeedCoordinator(
                 if (keepShown) _isRefreshing.value = true else _feed.value = FeedState.Loading
                 val result = loadOnlineFeed(params, languages, force)
                 _isRefreshing.value = false
-                applyOnlineFeedResult(scope, result, key, params, keepShown)
+                applyOnlineFeedResult(scope, result, key, params, keepShown, languages, force)
             }
     }
 
@@ -115,6 +147,8 @@ internal class HomeFeedCoordinator(
     ) {
         val repo = localHomeRepository ?: return
         feedJob?.cancel()
+        exploreJob?.cancel()
+        _explore.value = ExploreSection()
         loadJob?.cancel()
         localJob?.cancel()
         val keepShown = _feed.value is FeedState.Loaded && _local.value != null
@@ -177,7 +211,10 @@ internal class HomeFeedCoordinator(
         scope: CoroutineScope,
         item: HomeItem.Collection,
     ) {
-        val localTracks = _local.value?.collections?.get(item.browseId) ?: yourCollections[item.browseId]
+        val localTracks =
+            _local.value?.collections?.get(item.browseId)
+                ?: exploreCollections[item.browseId]
+                ?: yourCollections[item.browseId]
         val repo = homeFeedRepository
         openJob?.cancel()
         if (localTracks != null) {
@@ -195,10 +232,14 @@ internal class HomeFeedCoordinator(
         _opened.value = null
     }
 
-    suspend fun rebuildYourRows(applyToVisible: Boolean) {
+    suspend fun rebuildYourRows(
+        scope: CoroutineScope,
+        applyToVisible: Boolean,
+    ) {
         val repo = localHomeRepository
         val page = if (repo != null) runCatching { repo.buildOnline(yourReshuffles) }.getOrNull() else null
         page?.let { updated ->
+            lastOnlineHome = updated
             val old = yourShelves.toSet()
 
             fun swap(feed: HomeFeed) = feed.copy(shelves = feed.shelves.filterNot { it in old } + updated.shelves)
@@ -207,9 +248,46 @@ internal class HomeFeedCoordinator(
             feedCache.replaceAll { key, feed -> if (key.startsWith("|")) swap(feed) else feed }
             val loaded = _feed.value as? FeedState.Loaded
             if (applyToVisible && _selectedMood.value == null && loaded != null) {
-                _feed.value = FeedState.Loaded(swap(loaded.feed))
+                val swapped = swap(loaded.feed)
+                _feed.value = FeedState.Loaded(swapped)
+                refreshExploreSection(scope, swapped, lastLanguages, forceRefresh = false)
             }
         }
+    }
+
+    private fun refreshExploreSection(
+        scope: CoroutineScope,
+        loadedFeed: HomeFeed,
+        languages: Set<HomeLanguage>,
+        forceRefresh: Boolean,
+    ) {
+        val repo = homeFeedRepository ?: return
+        exploreJob?.cancel()
+        exploreJob =
+            scope.launch {
+                val built =
+                    runCatching {
+                        ExploreSectionBuilder.build(
+                            homeFeedRepository = repo,
+                            historyRepository = historyRepository,
+                            loadedFeed = loadedFeed,
+                            onlineHome = lastOnlineHome,
+                            languages = languages,
+                            reshuffle = yourReshuffles,
+                            forceRefresh = forceRefresh,
+                        )
+                    }.getOrNull() ?: return@launch
+                exploreCollections = built.collections
+                _explore.value = built.section
+                val warmCandidates =
+                    (
+                        built.section.becauseYouListenTo?.tracks?.take(2).orEmpty() +
+                            built.section.freshFinds?.tracks?.take(2).orEmpty()
+                    ).distinctBy { it.id }
+                if (warmCandidates.isNotEmpty()) {
+                    streamResolver?.warmTracks(warmCandidates, WARM_EXPLORE_COUNT)
+                }
+            }
     }
 
     private suspend fun applyOnlineFeedResult(
@@ -218,12 +296,17 @@ internal class HomeFeedCoordinator(
         key: String,
         params: String?,
         keepShown: Boolean,
+        languages: Set<HomeLanguage>,
+        force: Boolean,
     ) {
         when {
             result != null -> {
                 if (params == null && result.moods.isNotEmpty()) _moods.value = result.moods
                 feedCache[key] = result
                 _feed.value = FeedState.Loaded(result)
+                if (params == null) {
+                    refreshExploreSection(scope, result, languages, forceRefresh = force)
+                }
                 // Warm top tracks across the first several shelves (including On repeat / Listen again)
                 // so tapping any visible card on Home plays in < 300ms.
                 val toWarm =
@@ -260,6 +343,7 @@ internal class HomeFeedCoordinator(
             if (force) yourReshuffles++
             val page = runCatching { localRepo.buildOnline(yourReshuffles) }.getOrNull()
             if (page != null) {
+                lastOnlineHome = page
                 yourCollections = page.collections
                 yourShelves = page.shelves
                 feed.copy(shelves = feed.shelves + page.shelves)
@@ -296,6 +380,7 @@ internal class HomeFeedCoordinator(
         private const val WARM_PER_SHELF_COUNT = 2
         private const val WARM_HOME_TRACKS_COUNT = 8
         private const val WARM_COLLECTION_COUNT = 5
+        private const val WARM_EXPLORE_COUNT = 4
         private const val LOCAL_ID = "local"
         private const val YOUTUBE_ID = "youtube_music"
     }

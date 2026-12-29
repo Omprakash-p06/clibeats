@@ -15,16 +15,6 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Playback DND: mutes notification sounds (WhatsApp etc.) during playback while allowing calls. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
-    <uses-permission android:name="android.permission.SET_WALLPAPER" />
-
-    <queries>
-        <intent>
-            <action android:name="android.service.wallpaper.WallpaperService" />
-        </intent>
-        <intent>
-            <action android:name="android.service.wallpaper.CHANGE_LIVE_WALLPAPER" />
-        </intent>
-    </queries>
 
     <application
         android:name=".CLIBeatsApp"
@@ -96,17 +86,6 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
-
-        <service
-            android:name=".presentation.lockscreen.ArtworkWallpaper"
-            android:label="CLIBeats Album Art"
-            android:exported="true"
-            android:permission="android.permission.BIND_WALLPAPER">
-            <intent-filter>
-                <action android:name="android.service.wallpaper.WallpaperService" />
-            </intent-filter>
-            <meta-data android:name="android.service.wallpaper" android:resource="@xml/artwork_wallpaper" />
-        </service>
 
         <service
             android:name=".playback.service.PlaybackService"
