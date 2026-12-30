@@ -69,6 +69,16 @@ interface PlaylistDao {
     fun getSongsForPlaylistAsFlow(playlistId: String): Flow<List<SongEntity>>
 
     @Query(
+        """
+        SELECT songs.* FROM songs
+        INNER JOIN playlist_song_cross_ref ON songs.id = playlist_song_cross_ref.song_id
+        WHERE playlist_song_cross_ref.playlist_id = :playlistId
+        ORDER BY playlist_song_cross_ref.position ASC
+        """,
+    )
+    suspend fun getSongsForPlaylist(playlistId: String): List<SongEntity>
+
+    @Query(
         "UPDATE playlists SET track_count = " +
             "(SELECT COUNT(*) FROM playlist_song_cross_ref WHERE playlist_id = :playlistId), " +
             "updated_at = :now WHERE id = :playlistId",

@@ -12,7 +12,9 @@ import com.clibeats.data.local.mapper.toEntity
 import com.clibeats.data.playlist.PlaylistCoverStore
 import com.clibeats.domain.model.Playlist
 import com.clibeats.domain.model.Track
+import com.clibeats.domain.provider.ProviderId
 import com.clibeats.domain.repository.PlaylistRepository
+import com.clibeats.domain.search.LocalTrackMatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
@@ -92,6 +94,9 @@ class PlaylistRepositoryImpl
             track: Track,
         ): Boolean {
             check(!isReadOnly(playlistId))
+            if (playlistDao.getSongsForPlaylist(playlistId).any { isSamePlaylistSong(it.toDomain(), track) }) {
+                return false
+            }
             // The cross-ref has a FK on songs.id; search results aren't in the songs table yet.
             // Persist without the (expiring) stream URL; it is re-resolved at playback.
             val storable = if (track.streamUrl?.contains("expire") == true) track.copy(streamUrl = null) else track
@@ -143,3 +148,55 @@ class PlaylistRepositoryImpl
             playlistDao.updateArtworkUrl(playlistId, stored)
         }
     }
+
+private val OFFICIAL_MEDIA_TAG =
+    Regex(
+        """\s*[\(\[]\s*(?:official\s+)?(?:music\s+|lyric\s+)?(?:video|audio|visualizer|mv)\s*[\)\]]""",
+        RegexOption.IGNORE_CASE,
+    )
+private val UNKNOWN_ARTISTS = setOf("unknown", "unknown artist", "various artists")
+
+/**
+ * Returns true when [candidate] represents the same song as [existing] inside a playlist:
+ * exact id, same provider raw id (e.g. `youtube_music:<id>` vs `<id>`), or identical normalized
+ * title + artist (catches different YouTube Music releases such as single vs album, while keeping
+ * remixes/slowed/live/cover versions distinct).
+ */
+internal fun isSamePlaylistSong(
+    existing: Track,
+    candidate: Track,
+): Boolean =
+    existing.id == candidate.id ||
+        sameCanonicalProviderId(existing, candidate) ||
+        sameNormalizedTitleAndArtist(existing, candidate)
+
+private fun sameCanonicalProviderId(
+    existing: Track,
+    candidate: Track,
+): Boolean {
+    if (existing.providerId != candidate.providerId) return false
+    val existingRaw = ProviderId.rawSourceId(existing.providerId, existing.id)
+    val candidateRaw = ProviderId.rawSourceId(candidate.providerId, candidate.id)
+    return existingRaw.isNotEmpty() && existingRaw == candidateRaw
+}
+
+private fun sameNormalizedTitleAndArtist(
+    existing: Track,
+    candidate: Track,
+): Boolean {
+    val existingTitle = normalizePlaylistTitle(existing.title)
+    val existingArtist = normalizePlaylistArtist(existing.artist)
+    if (existingTitle.isEmpty() || existingArtist.isEmpty()) return false
+    return existingTitle == normalizePlaylistTitle(candidate.title) &&
+        existingArtist == normalizePlaylistArtist(candidate.artist)
+}
+
+private fun normalizePlaylistTitle(title: String): String {
+    val stripped = OFFICIAL_MEDIA_TAG.replace(title, " ")
+    return LocalTrackMatcher.normalize(stripped).ifEmpty { LocalTrackMatcher.normalize(title) }
+}
+
+private fun normalizePlaylistArtist(artist: String): String {
+    val cleaned = LocalTrackMatcher.normalize(artist).removeSuffix(" topic").trim()
+    return if (cleaned in UNKNOWN_ARTISTS) "" else cleaned
+}
