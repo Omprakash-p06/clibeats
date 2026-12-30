@@ -120,12 +120,14 @@ class AppPreferencesTest {
         }
 
     @Test
-    fun artworkDefaultsKeepCoversOnAndBlurredBackgroundOffIndependently() =
+    fun artworkDefaultsKeepCoversAndBlurredBackgroundOffIndependently() =
         runTest {
-            assertEquals(true, appPreferences.animatedCovers.first())
+            assertEquals(false, appPreferences.animatedCovers.first())
             assertEquals(false, appPreferences.animatedBackground.first())
             appPreferences.setAnimatedBackground(true)
             assertEquals(true, appPreferences.animatedBackground.first())
+            assertEquals(false, appPreferences.animatedCovers.first())
+            appPreferences.setAnimatedCovers(true)
             assertEquals(true, appPreferences.animatedCovers.first())
         }
 

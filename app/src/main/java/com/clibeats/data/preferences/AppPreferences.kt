@@ -531,7 +531,7 @@ class AppPreferences
             dataStore.edit { it[Keys.BATTERY_SAVER] = on }
         }
 
-        val animatedCovers: Flow<Boolean> = dataStore.data.map { it[Keys.ANIMATED_COVERS] ?: true }
+        val animatedCovers: Flow<Boolean> = dataStore.data.map { it[Keys.ANIMATED_COVERS] ?: false }
 
         suspend fun setAnimatedCovers(on: Boolean) {
             dataStore.edit { it[Keys.ANIMATED_COVERS] = on }
