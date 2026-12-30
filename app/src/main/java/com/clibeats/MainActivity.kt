@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -56,6 +57,9 @@ import com.clibeats.presentation.theme.ThemeViewModel
 import com.clibeats.presentation.update.UpdatePrompt
 import com.clibeats.presentation.update.UpdateViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import kotlin.math.abs
 
@@ -156,6 +160,8 @@ private fun AppContent(
     // Double-tap can arrive while the pager is still sliding from Home; focus once Search settles.
     var pendingSearchFocus by remember { mutableStateOf(false) }
     var lastSearchTapAt by remember { mutableLongStateOf(0L) }
+    var pendingSearchToggleJob by remember { mutableStateOf<Job?>(null) }
+    val tabTapScope = rememberCoroutineScope()
     var toggleHomeSource by remember { mutableStateOf(false) }
     var toggleSearchSource by remember { mutableStateOf(false) }
     var toggleLibraryMode by remember { mutableStateOf(false) }
@@ -196,20 +202,35 @@ private fun AppContent(
     }
 
     val onTabSelected: (MainTab) -> Unit = { tab ->
-        if (tab != MainTab.SEARCH) pendingSearchFocus = false
+        if (tab != MainTab.SEARCH) {
+            pendingSearchFocus = false
+            pendingSearchToggleJob?.cancel()
+            pendingSearchToggleJob = null
+        }
         val reTapAtRoot = router.selectTab(tab)
         if (tab == MainTab.SEARCH) {
             val now = SystemClock.uptimeMillis()
             val doubleTap = now - lastSearchTapAt < DOUBLE_TAP_MS
-            lastSearchTapAt = now
             if (doubleTap) {
+                lastSearchTapAt = 0L
+                pendingSearchToggleJob?.cancel()
+                pendingSearchToggleJob = null
                 if (pagerState.currentPage == MainTab.SEARCH.ordinal && !pagerState.isScrollInProgress) {
                     focusSearch = true
                 } else {
                     pendingSearchFocus = true
                 }
-            } else if (reTapAtRoot) {
-                toggleSearchSource = true
+            } else {
+                lastSearchTapAt = now
+                if (reTapAtRoot) {
+                    pendingSearchToggleJob?.cancel()
+                    pendingSearchToggleJob =
+                        tabTapScope.launch {
+                            delay(DOUBLE_TAP_MS)
+                            pendingSearchToggleJob = null
+                            toggleSearchSource = true
+                        }
+                }
             }
         } else if (reTapAtRoot) {
             when (tab) {

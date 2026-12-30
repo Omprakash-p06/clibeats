@@ -55,13 +55,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.clibeats.domain.model.Track
 import com.clibeats.presentation.component.CliConfirmDialog
 import com.clibeats.presentation.component.FastLongPress
-import com.clibeats.presentation.component.ProviderSwitcher
 import com.clibeats.presentation.component.SongActionsSheet
 import com.clibeats.presentation.component.SongTableHeader
 import com.clibeats.presentation.component.SongTableRow
 import com.clibeats.presentation.component.TrackActionsViewModel
 import com.clibeats.presentation.component.TrackArtwork
-import com.clibeats.presentation.component.TuiBlock
 import com.clibeats.presentation.playlist.PlaylistViewMode
 import com.clibeats.presentation.playlist.ViewModeBar
 import com.clibeats.presentation.theme.CliBeatsAccent
@@ -211,52 +209,33 @@ fun HomeScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(12.dp),
     ) {
-        // 1. System Provider Status Block
+        // 1. Compact single-row status & Online/Local toggle bar
         item {
-            // Local files don't need the internet, so Local mode shows [ LOCAL ] instead of online/offline.
             val isLocal = activeProviderId == "local"
-            val isSystemOnline = isLocal || isOnline
-            val statusLabel =
-                when {
-                    isLocal -> "[ LOCAL ]"
-                    isOnline -> "[ ONLINE ]"
-                    else -> "[ OFFLINE ]"
-                }
-            TuiBlock(title = "System Status", isActive = true) {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "● ${providerName.uppercase()}",
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isSystemOnline) CliBeatsAccent else MaterialTheme.colorScheme.error,
-                        )
-                        Text(
-                            text = statusLabel,
-                            softWrap = false,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isSystemOnline) CliBeatsAccent else MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ProviderSwitcher(
-                        providers = homeViewModel.providers,
-                        activeProviderId = activeProviderId,
-                        onSelect = homeViewModel::setActiveProvider,
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
+            HomeSourceBar(
+                providerName = providerName,
+                isLocal = isLocal,
+                isOnline = isOnline,
+                onSelectOnline = {
+                    val onlineId =
+                        homeViewModel.providers.firstOrNull { it.providerId != "local" }?.providerId
+                            ?: com.clibeats.domain.provider.ProviderRegistry.DEFAULT_PROVIDER_ID
+                    homeViewModel.setActiveProvider(onlineId)
+                },
+                onSelectLocal = { homeViewModel.setActiveProvider("local") },
+                hasLocal = homeViewModel.providers.any { it.providerId == "local" },
+            )
+            Spacer(modifier = Modifier.height(6.dp))
             ViewModeBar(label = "View", selected = viewMode, onSelect = homeViewModel::setViewMode)
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
         }
 
-        // 3. Recently played (from history) with clear
-        if (recentlyPlayed.isNotEmpty()) {
+        // 3. Recently played (from history): 6 tiles in 3-col Small Grid so both rows fill evenly; 4 otherwise.
+        val displayedRecent =
+            recentlyPlayed.take(
+                if (viewMode == PlaylistViewMode.GRID_SMALL) RECENT_SMALL_GRID_COUNT else RECENT_DEFAULT_COUNT,
+            )
+        if (displayedRecent.isNotEmpty()) {
             item {
                 SectionHeader(
                     title = "Recently Played",
@@ -266,11 +245,11 @@ fun HomeScreen(
             }
             homeTracks(
                 keyPrefix = "recent",
-                tracks = recentlyPlayed,
+                tracks = displayedRecent,
                 mode = viewMode,
                 downloadedIds = downloadedIds,
                 playingTrackId = playingId,
-                onPlay = { index -> homeViewModel.playFromList(recentlyPlayed, index) },
+                onPlay = { index -> homeViewModel.playFromList(displayedRecent, index) },
                 onQueue = trackActions::swipeRight,
                 onFavorite = trackActions::swipeLeft,
                 onLongPress = { addToPlaylistTrack = it },
@@ -473,7 +452,75 @@ private fun EmptyHomeState() {
     }
 }
 
+@Suppress("FunctionNaming", "LongParameterList")
+@Composable
+private fun HomeSourceBar(
+    providerName: String,
+    isLocal: Boolean,
+    isOnline: Boolean,
+    hasLocal: Boolean,
+    onSelectOnline: () -> Unit,
+    onSelectLocal: () -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    val statusHealthy = isLocal || isOnline
+    val statusText =
+        when {
+            isLocal -> "● LOCAL"
+            isOnline -> "● ${providerName.uppercase()}"
+            else -> "● OFFLINE"
+        }
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .background(CliBeatsSurface)
+                .border(1.dp, CliBeatsDivider)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (statusHealthy) accent else MaterialTheme.colorScheme.error,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            SourcePill(label = "ONLINE", selected = !isLocal, onClick = onSelectOnline)
+            if (hasLocal) {
+                SourcePill(label = "LOCAL", selected = isLocal, onClick = onSelectLocal)
+            }
+        }
+    }
+}
+
+@Suppress("FunctionNaming")
+@Composable
+private fun SourcePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    Text(
+        text = if (selected) "● $label" else label,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (selected) accent else CliBeatsTextSecondary,
+        softWrap = false,
+        modifier =
+            Modifier
+                .border(1.dp, if (selected) accent else CliBeatsDivider)
+                .clickable(role = Role.Tab, onClick = onClick)
+                .padding(horizontal = 9.dp, vertical = 4.dp),
+    )
+}
+
 private const val DISABLED_ALPHA = 0.5f
+private const val RECENT_DEFAULT_COUNT = 4
+private const val RECENT_SMALL_GRID_COUNT = 6
 
 /**
  * Home song lists in the chosen view: List (compact rows), Details (taller rows, bigger covers), or a

@@ -60,6 +60,7 @@ class AppPreferences
             val PLAYLIST_VIEW = stringPreferencesKey("playlist_view")
             val PLAYLIST_ORDER = stringPreferencesKey("playlist_order")
             val LIBRARY_GROUP_VIEW = stringPreferencesKey("library_group_view")
+            val LIBRARY_TRACK_VIEW = stringPreferencesKey("library_track_view")
             val LYRICS_TRANSLATE = booleanPreferencesKey("lyrics_translate")
             val LIBRARY_ARTIST_SORT = stringPreferencesKey("library_artist_sort")
             val LIBRARY_ALBUM_SORT = stringPreferencesKey("library_album_sort")
@@ -707,6 +708,9 @@ class AppPreferences
         /** Library Artists / Albums layout (a PlaylistViewMode name); null = default. */
         val libraryGroupView: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_GROUP_VIEW] }
 
+        /** Library Tracks layout (a PlaylistViewMode name); null = default (LIST). */
+        val libraryTrackView: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_TRACK_VIEW] }
+
         /** Library sort for Artists, Albums, Tracks, and Folders, each remembered on its own. */
         val libraryArtistSort: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_ARTIST_SORT] }
         val libraryAlbumSort: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_ALBUM_SORT] }
@@ -738,6 +742,10 @@ class AppPreferences
 
         suspend fun setLibraryGroupView(name: String) {
             dataStore.edit { it[Keys.LIBRARY_GROUP_VIEW] = name }
+        }
+
+        suspend fun setLibraryTrackView(name: String) {
+            dataStore.edit { it[Keys.LIBRARY_TRACK_VIEW] = name }
         }
 
         suspend fun setPlaylistView(name: String) {

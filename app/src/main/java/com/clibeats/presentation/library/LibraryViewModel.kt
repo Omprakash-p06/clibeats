@@ -121,6 +121,16 @@ class LibraryViewModel
             viewModelScope.launch { appPreferences?.setLibraryGroupView(mode.name) }
         }
 
+        /** Tracks layout (list, details, small/large grid); remembered across launches. */
+        val trackView: StateFlow<PlaylistViewMode> =
+            (appPreferences?.libraryTrackView ?: flowOf(null))
+                .map { name -> name?.let(PlaylistViewMode::fromName) ?: PlaylistViewMode.LIST }
+                .stateIn(viewModelScope, SharingStarted.Eagerly, PlaylistViewMode.LIST)
+
+        fun setTrackView(mode: PlaylistViewMode) {
+            viewModelScope.launch { appPreferences?.setLibraryTrackView(mode.name) }
+        }
+
         fun setSourceFilter(filter: LibrarySourceFilter) {
             _sourceFilter.value = filter
             _opened.value = null

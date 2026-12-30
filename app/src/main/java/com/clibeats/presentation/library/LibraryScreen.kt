@@ -8,13 +8,17 @@
 package com.clibeats.presentation.library
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +29,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -46,16 +53,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.clibeats.domain.model.Track
 import com.clibeats.presentation.component.AddToPlaylistDialog
 import com.clibeats.presentation.component.AlphabetFastScrollbar
+import com.clibeats.presentation.component.FastLongPress
 import com.clibeats.presentation.component.SongActionsSheet
 import com.clibeats.presentation.component.SongTableHeader
 import com.clibeats.presentation.component.SongTableRow
@@ -72,6 +83,7 @@ import com.clibeats.presentation.theme.CliBeatsBackground
 import com.clibeats.presentation.theme.CliBeatsDivider
 import com.clibeats.presentation.theme.CliBeatsSurface
 import com.clibeats.presentation.theme.CliBeatsTextSecondary
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 
 @Suppress("FunctionNaming", "LongMethod", "CyclomaticComplexMethod")
 @Composable
@@ -88,6 +100,7 @@ fun LibraryScreen(
     val playlistViewModel: PlaylistViewModel = hiltViewModel()
     val opened by viewModel.opened.collectAsStateWithLifecycle()
     val tracksListState = rememberLazyListState()
+    val tracksGridState = rememberLazyGridState()
     val foldersListState = rememberLazyListState()
     val artistsGridState = rememberLazyGridState()
     val albumsGridState = rememberLazyGridState()
@@ -118,6 +131,7 @@ fun LibraryScreen(
     val artistSort by viewModel.artistSort.collectAsStateWithLifecycle()
     val albumSort by viewModel.albumSort.collectAsStateWithLifecycle()
     val groupView by viewModel.groupView.collectAsStateWithLifecycle()
+    val trackView by viewModel.trackView.collectAsStateWithLifecycle()
     val sourceFilter by viewModel.sourceFilter.collectAsStateWithLifecycle()
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     addToPlaylistTrack?.let { track ->
@@ -156,6 +170,8 @@ fun LibraryScreen(
                 onSelectAlbumSort = viewModel::setAlbumSort,
                 groupView = groupView,
                 onCycleGroupView = viewModel::setGroupView,
+                trackView = trackView,
+                onCycleTrackView = viewModel::setTrackView,
             )
             Spacer(modifier = Modifier.height(8.dp))
         }
@@ -195,7 +211,9 @@ fun LibraryScreen(
                             TracksList(
                                 tracks = currentState.tracks,
                                 sort = trackSort,
+                                viewMode = trackView,
                                 listState = tracksListState,
+                                gridState = tracksGridState,
                                 downloadedIds = downloadedIds,
                                 playingTrackId = playingId,
                                 onTrackClick = { track, index ->
@@ -264,6 +282,8 @@ private fun LibraryControlBar(
     onSelectAlbumSort: (GroupSort) -> Unit,
     groupView: PlaylistViewMode,
     onCycleGroupView: (PlaylistViewMode) -> Unit,
+    trackView: PlaylistViewMode,
+    onCycleTrackView: (PlaylistViewMode) -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -279,7 +299,7 @@ private fun LibraryControlBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             when (mode) {
-                LibraryMode.TRACKS ->
+                LibraryMode.TRACKS -> {
                     CompactSortChip(
                         command = "sort --tracks",
                         currentLabel = trackSort.label,
@@ -288,6 +308,8 @@ private fun LibraryControlBar(
                         isSelected = { it == trackSort },
                         onSelect = onSelectTrackSort,
                     )
+                    CompactViewCycleButton(mode = trackView, onCycle = onCycleTrackView)
+                }
                 LibraryMode.ARTISTS -> {
                     CompactSortChip(
                         command = "sort --artists",
@@ -361,12 +383,14 @@ private fun CompactSourceSegmented(
     }
 }
 
-@Suppress("FunctionNaming", "LongParameterList")
+@Suppress("FunctionNaming", "LongParameterList", "LongMethod")
 @Composable
 private fun TracksList(
     tracks: List<Track>,
     sort: TrackSort,
+    viewMode: PlaylistViewMode,
     listState: LazyListState,
+    gridState: LazyGridState,
     downloadedIds: Set<String> = emptySet(),
     playingTrackId: String? = null,
     onTrackClick: (Track, Int) -> Unit,
@@ -381,17 +405,48 @@ private fun TracksList(
         } else {
             tracks.map { it.title }
         }
+    if (viewMode.isGrid) {
+        AlphabetFastScrollbar(
+            gridState = gridState,
+            labels = scrollLabels,
+            alphabetical = alphabetical,
+            enabled = alphabetical,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(viewMode.columns),
+                state = gridState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 10.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                gridItemsIndexed(items = tracks, key = { _, track -> track.id }) { index, track ->
+                    LibraryTrackTile(
+                        track = track,
+                        playing = track.id == playingTrackId,
+                        onClick = { onTrackClick(track, index) },
+                        onLongClick = { onLongPress(track) },
+                    )
+                }
+            }
+        }
+        return
+    }
+    val large = viewMode == PlaylistViewMode.DETAILS
     AlphabetFastScrollbar(
         listState = listState,
         labels = scrollLabels,
         alphabetical = alphabetical,
         enabled = alphabetical,
-        headerOffset = 1,
+        headerOffset = if (large) 0 else 1,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-            item(key = "tracks_table_header") {
-                SongTableHeader()
+            if (!large) {
+                item(key = "tracks_table_header") {
+                    SongTableHeader()
+                }
             }
             itemsIndexed(items = tracks, key = { _, track -> track.id }) { index, track ->
                 SongTableRow(
@@ -399,14 +454,67 @@ private fun TracksList(
                     trackTitle = track.title,
                     artist = track.artist,
                     duration = formatDuration(track.durationMs),
-                    index = index + 1,
+                    index = if (large) null else index + 1,
+                    large = large,
                     isDownloaded = track.id in downloadedIds,
                     isNowPlaying = track.id == playingTrackId,
-                    artworkContent = { TrackArtwork(artworkUrl = track.artworkUrl, size = 32) },
+                    artworkContent = { TrackArtwork(artworkUrl = track.artworkUrl, size = if (large) 52 else 32) },
                     onClick = { onTrackClick(track, index) },
                     onSwipeRight = { onSwipeRight(track) },
                     onLongPress = { onLongPress(track) },
                     onSwipeLeft = { onSwipeLeft(track) },
+                )
+            }
+        }
+    }
+}
+
+@Suppress("FunctionNaming")
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LibraryTrackTile(
+    track: Track,
+    playing: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    FastLongPress {
+        BoxWithConstraints(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClickLabel = "Play",
+                        onLongClickLabel = "Song actions",
+                        onClick = onClick,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongClick()
+                        },
+                    ),
+        ) {
+            val side = maxWidth.value.toInt()
+            Column {
+                TrackArtwork(
+                    artworkUrl = track.artworkUrl,
+                    size = side,
+                    modifier = if (playing) Modifier.border(2.dp, CliBeatsAccent) else Modifier,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = if (playing) "▶ ${track.title}" else track.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (playing) CliBeatsAccent else MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = track.artist,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CliBeatsTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

@@ -9,10 +9,17 @@
 
 package com.clibeats.data.scan
 
+import android.Manifest
+import android.content.ContentUris
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import com.clibeats.data.local.dao.PlaylistDao
 import com.clibeats.data.local.dao.SongDao
 import com.clibeats.data.local.entity.PlaylistEntity
@@ -76,7 +83,14 @@ class LocalMusicScanner
             val lastModified: Long,
             // Normalized path inside the picked tree, e.g. "rock/queen/song.flac".
             val relativePath: String,
+            /** Direct URI (e.g. MediaStore content URI); when null, derived from SAF treeUri + documentId. */
+            val contentUri: Uri? = null,
         )
+
+        private fun resolveDocUri(
+            treeUri: Uri,
+            doc: AudioDoc,
+        ): Uri = doc.contentUri ?: DocumentsContract.buildDocumentUriUsingTree(treeUri, doc.documentId)
 
         private data class Listing(
             val audio: List<AudioDoc>,
@@ -143,7 +157,7 @@ class LocalMusicScanner
                             pairs.mapNotNull { (treeUri, doc) ->
                                 val id = ProviderId.composite(LOCAL, doc.documentId)
                                 if (existing[id] != null) return@mapNotNull null
-                                val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, doc.documentId)
+                                val uri = resolveDocUri(treeUri, doc)
                                 fallbackEntity(doc, id, uri).copy(cachedAt = RETRY_NEXT_SCAN)
                             }
                         placeholders.chunked(DB_CHUNK).forEach { songDao.insertAllIfAbsent(it) }
@@ -216,9 +230,11 @@ class LocalMusicScanner
                                 .forEach { playlistDao.deleteById(it) }
                         }
                         val covers =
-                            listings.map { (tree, listing) ->
-                                CoverScan(tree, listing.audio.map(::scanned), listing.images.map(::scanned))
-                            }
+                            listings
+                                .filterNot { (tree, _) -> tree.toString() == DEFAULT_MUSIC_URI }
+                                .map { (tree, listing) ->
+                                    CoverScan(tree, listing.audio.map(::scanned), listing.images.map(::scanned))
+                                }
                         runCatching { animatedArtwork?.update(covers, complete = !anyTreeFailed) }
                         localLyrics.onScanCompleted()
                         _status.value = ScanStatus.Done(found.size)
@@ -233,6 +249,7 @@ class LocalMusicScanner
         private fun scanned(doc: AudioDoc) = doc.relativePath to doc.documentId
 
         private fun listDocuments(treeUri: Uri): Listing {
+            if (treeUri.toString() == DEFAULT_MUSIC_URI) return listDefaultMusicFolder()
             val result = mutableListOf<AudioDoc>()
             val playlists = mutableListOf<AudioDoc>()
             val images = mutableListOf<AudioDoc>()
@@ -280,6 +297,109 @@ class LocalMusicScanner
             return Listing(result, playlists, images)
         }
 
+        private fun hasAudioPermission(): Boolean {
+            val perm =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Manifest.permission.READ_MEDIA_AUDIO
+                } else {
+                    Manifest.permission.READ_EXTERNAL_STORAGE
+                }
+            return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+        }
+
+        private fun listDefaultMusicFolder(): Listing {
+            if (!hasAudioPermission()) throw IOException("Audio permission not granted")
+            val audio = queryMediaStoreMusic()
+            val playlists = scanDefaultMusicPlaylists()
+            return Listing(audio, playlists)
+        }
+
+        private fun queryMediaStoreMusic(): List<AudioDoc> {
+            val result = mutableListOf<AudioDoc>()
+            val useRelPath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+            val pathColumn =
+                if (useRelPath) {
+                    MediaStore.Audio.Media.RELATIVE_PATH
+                } else {
+                    @Suppress("DEPRECATION")
+                    MediaStore.Audio.Media.DATA
+                }
+            val projection =
+                arrayOf(
+                    MediaStore.Audio.Media._ID,
+                    MediaStore.Audio.Media.DISPLAY_NAME,
+                    MediaStore.Audio.Media.MIME_TYPE,
+                    MediaStore.Audio.Media.DATE_MODIFIED,
+                    pathColumn,
+                )
+            val selection =
+                if (useRelPath) {
+                    "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Audio.Media.RELATIVE_PATH} = ?"
+                } else {
+                    "$pathColumn LIKE ?"
+                }
+            val args = if (useRelPath) arrayOf("Music/%", "Music") else arrayOf("%/Music/%")
+            context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                args,
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val mediaId = c.getLong(MEDIA_COL_ID)
+                    val name = c.getString(MEDIA_COL_NAME).orEmpty()
+                    val mime = c.getString(MEDIA_COL_MIME).orEmpty()
+                    val rawModified = if (c.isNull(MEDIA_COL_MODIFIED)) 0L else c.getLong(MEDIA_COL_MODIFIED)
+                    val modifiedMs = rawModified * MS_PER_SEC
+                    val rawPath = c.getString(MEDIA_COL_PATH).orEmpty()
+                    if (name.isBlank() || !isAudio(mime, name)) continue
+                    val folderInPrimary = extractPrimaryMusicDir(rawPath, useRelPath)
+                    val docId = "primary:$folderInPrimary/$name"
+                    val subDir = folderInPrimary.removePrefix("Music").trim('/')
+                    val relPath = PlaylistFileParser.normalize(if (subDir.isEmpty()) name else "$subDir/$name")
+                    val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId)
+                    result += AudioDoc(docId, name, modifiedMs, relPath, contentUri)
+                }
+            }
+            return result
+        }
+
+        private fun extractPrimaryMusicDir(
+            rawPath: String,
+            useRelPath: Boolean,
+        ): String {
+            val normalized = rawPath.replace('\\', '/').trimEnd('/')
+            if (useRelPath) return normalized.ifBlank { "Music" }
+            val idx = normalized.indexOf("/Music")
+            val dir = normalized.substringBeforeLast('/', "")
+            return if (idx >= 0) dir.substring(idx + 1).ifBlank { "Music" } else "Music"
+        }
+
+        private fun scanDefaultMusicPlaylists(): List<AudioDoc> {
+            val playlists = mutableListOf<AudioDoc>()
+            val musicDir =
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+                }.getOrNull()
+            if (musicDir != null && musicDir.isDirectory && musicDir.canRead()) {
+                val baseLen = musicDir.absolutePath.length
+                runCatching {
+                    musicDir.walkTopDown().maxDepth(MAX_PLAYLIST_WALK_DEPTH).forEach { file ->
+                        if (file.isFile && PlaylistFileParser.isPlaylistFile("", file.name)) {
+                            val rel = file.absolutePath.drop(baseLen).replace('\\', '/').trimStart('/')
+                            val normalizedRel = PlaylistFileParser.normalize(rel)
+                            val docId = "primary:Music/$rel"
+                            playlists +=
+                                AudioDoc(docId, file.name, file.lastModified(), normalizedRel, Uri.fromFile(file))
+                        }
+                    }
+                }
+            }
+            return playlists
+        }
+
         private fun verifyRootExists(
             treeUri: Uri,
             rootId: String,
@@ -304,7 +424,7 @@ class LocalMusicScanner
             listing.playlists.forEach { doc ->
                 val content =
                     runCatching {
-                        val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, doc.documentId)
+                        val uri = resolveDocUri(treeUri, doc)
                         context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
                     }.getOrNull() ?: return@forEach
                 val dir = doc.relativePath.substringBeforeLast('/', "")
@@ -344,7 +464,7 @@ class LocalMusicScanner
             id: String,
             previous: SongEntity?,
         ): SongEntity {
-            val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, doc.documentId)
+            val uri = resolveDocUri(treeUri, doc)
             val retriever = MediaMetadataRetriever()
             var title: String? = null
             var artist: String? = null
@@ -422,6 +542,16 @@ class LocalMusicScanner
         companion object {
             const val LOCAL = "local"
             const val LOCAL_PLAYLIST_PREFIX = "localpl:"
+
+            /** Sentinel URI representing Android's default `Internal Storage / Music` folder via MediaStore. */
+            const val DEFAULT_MUSIC_URI = "clibeats://default-music"
+            private const val MAX_PLAYLIST_WALK_DEPTH = 6
+            private const val MEDIA_COL_ID = 0
+            private const val MEDIA_COL_NAME = 1
+            private const val MEDIA_COL_MIME = 2
+            private const val MEDIA_COL_MODIFIED = 3
+            private const val MEDIA_COL_PATH = 4
+            private const val MS_PER_SEC = 1_000L
             private const val UNKNOWN_ARTIST = "Unknown Artist"
             private const val UNKNOWN_ALBUM = "Unknown Album"
             private const val PROGRESS_EVERY = 10

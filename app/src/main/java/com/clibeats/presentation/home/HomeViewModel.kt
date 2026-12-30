@@ -40,7 +40,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-private const val RECENT_SHOWN = 4
+private const val RECENT_MAX_SHOWN = 6
 private const val LOCAL_ID = "local"
 private const val YOUTUBE_ID = "youtube_music"
 
@@ -102,7 +102,7 @@ class HomeViewModel
             (
                 historyRepository?.let { history ->
                     appPreferences.homeRecentsClearedAt.flatMapLatest { since ->
-                        history.getRecentlyPlayedTracksSince(since, RECENT_SHOWN)
+                        history.getRecentlyPlayedTracksSince(since, RECENT_MAX_SHOWN)
                     }
                 } ?: flowOf(emptyList())
             ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
