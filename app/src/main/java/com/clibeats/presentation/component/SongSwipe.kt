@@ -25,8 +25,8 @@ import kotlin.math.abs
 
 internal val LocalSecondarySwipe = compositionLocalOf<(SwipeAction, Track) -> Unit> { { _, _ -> } }
 
-private const val SHORT = 0.25f
-private const val LONG = 0.50f
+private const val SHORT = 0.18f
+private const val LONG = 0.45f
 private const val LIMIT = 0.76f
 private const val STANDARD_DP = 72
 private const val MAX_FACTOR = 1.5f
@@ -50,6 +50,7 @@ internal enum class SwipeMode { STANDARD, DISTANCE }
 
 internal class SongSwipe {
     var offset by mutableFloatStateOf(0f)
+    var stage by mutableStateOf(Stage.NONE)
     var secondary by mutableStateOf(false)
     var modifier: Modifier = Modifier
     var actions: List<CustomAccessibilityAction> = emptyList()
@@ -137,16 +138,24 @@ private fun SongSwipe.input(
                             val delta = change.position.x - down.position.x
                             swipe.offset = if (positive) delta.coerceIn(0f, limit) else delta.coerceIn(-limit, 0f)
                             val next = swipeStage(abs(swipe.offset), size.width, threshold, mode, hasSecond)
-                            if (next.shouldVibrate(stage, mode)) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (next != stage && next != Stage.NONE) {
+                                val feedback =
+                                    if (next == Stage.SECOND) {
+                                        HapticFeedbackType.LongPress
+                                    } else {
+                                        HapticFeedbackType.TextHandleMove
+                                    }
+                                haptic.performHapticFeedback(feedback)
                             }
                             stage = next
+                            swipe.stage = next
                             swipe.secondary = next == Stage.SECOND
                             change.consume()
                         }
                     if (completed && stage != Stage.NONE) onFinish(positive, stage)
                 } finally {
                     swipe.offset = 0f
+                    swipe.stage = Stage.NONE
                     swipe.secondary = false
                 }
             }
@@ -158,11 +167,6 @@ private fun SwipeMode.limit(
     width: Int,
     threshold: Float,
 ): Float = if (this == SwipeMode.DISTANCE) width * LIMIT else threshold * MAX_FACTOR
-
-private fun Stage.shouldVibrate(
-    previous: Stage,
-    mode: SwipeMode,
-): Boolean = this != previous && this != Stage.NONE && mode != SwipeMode.STANDARD
 
 private fun GestureSettings.accessibleActions(
     right: Boolean,

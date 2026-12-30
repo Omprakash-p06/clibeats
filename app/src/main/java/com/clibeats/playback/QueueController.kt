@@ -1,6 +1,7 @@
 package com.clibeats.playback
 
 import com.clibeats.domain.model.Track
+import com.clibeats.domain.provider.ProviderId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -117,7 +118,7 @@ class QueueController {
     ): Int =
         synchronized(lock) {
             trackSources[track.id] = QUEUED_SOURCE
-            if (autoplayIds.remove(track.id)) publishRadioLocked()
+            if (removeFromRadioLocked(track)) publishRadioLocked()
             val first = if (trackList.isEmpty()) 0 else (currentIndex + 1).coerceIn(0, trackList.size)
             val radioStart =
                 (first until trackList.size).firstOrNull { trackList[it].id in autoplayIds }
@@ -346,6 +347,13 @@ class QueueController {
         autoplayIds.clear()
         publishRadioLocked()
         queueGeneration++
+    }
+
+    private fun removeFromRadioLocked(track: Track): Boolean {
+        val raw = ProviderId.rawSourceId(track.providerId, track.id)
+        return autoplayIds.removeAll { id ->
+            id == track.id || ProviderId.rawSourceId(track.providerId, id) == raw
+        }
     }
 
     data class ShufflePlan(

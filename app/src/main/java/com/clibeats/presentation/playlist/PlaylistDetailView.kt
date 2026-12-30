@@ -191,8 +191,8 @@ fun PlaylistDetailView(
     var reordering by remember(title) { mutableStateOf(false) }
     if (!canReorder) reordering = false
     BackHandler(enabled = reordering && !selecting) { reordering = false }
-    // Selecting: a sideways swipe (e.g. over the action bar) must not flip to the next tab.
-    LockTabSwipe(selecting)
+    // While a playlist is open, lock outer tab paging so right-swiping songs to queue isn't stolen.
+    LockTabSwipe(true)
     val selectedTracks = ordered.filter { it.id in selectedIds }
     var confirmRemove by remember { mutableStateOf(false) }
 

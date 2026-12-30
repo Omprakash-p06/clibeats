@@ -7,6 +7,7 @@ package com.clibeats.presentation.component
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -100,7 +102,7 @@ fun SongTableRow(
     val dragX = swipe.offset
     Box(modifier = modifier.fillMaxWidth().then(swipe.modifier)) {
         if (dragX != 0f) {
-            SwipeHint(dragX, swipeRightLabel ?: swipe.label, swipe.secondary)
+            SwipeHint(dragX, swipeRightLabel ?: swipe.label, swipe.stage)
         }
         Column(
             modifier = Modifier
@@ -292,25 +294,45 @@ fun SongTableHeader(
 private fun BoxScope.SwipeHint(
     dragX: Float,
     label: String,
-    secondary: Boolean,
+    stage: Stage,
 ) {
     val right = dragX > 0f
+    val armed = stage != Stage.NONE
+    val bgAlpha =
+        when (stage) {
+            Stage.NONE -> 0f
+            Stage.FIRST -> ARMED_FIRST_ALPHA
+            Stage.SECOND -> ARMED_SECOND_ALPHA
+        }
+    val shape = RoundedCornerShape(4.dp)
+    val borderAlpha = if (stage == Stage.SECOND) 1f else ARMED_BORDER_ALPHA
+    val badgeModifier =
+        if (armed) {
+            Modifier
+                .background(CliBeatsAccent.copy(alpha = bgAlpha), shape)
+                .border(1.dp, CliBeatsAccent.copy(alpha = borderAlpha), shape)
+        } else {
+            Modifier
+        }
     Text(
-        text = label,
+        text = if (armed) "✓ $label" else label,
         style = MaterialTheme.typography.labelMedium,
-        color = CliBeatsAccent,
+        color = if (armed) CliBeatsAccent else CliBeatsTextSecondary,
         modifier =
             Modifier
                 .align(if (right) Alignment.CenterStart else Alignment.CenterEnd)
-                .background(CliBeatsAccent.copy(alpha = if (secondary) SELECTED_ALPHA else 0f))
-                .padding(vertical = 8.dp)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 10.dp)
+                .then(badgeModifier)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
     )
 }
 
 private const val LARGE_ROW_DP = 64
 private const val LARGE_ART_DP = 52
 private const val SELECTED_ALPHA = 0.18f
+private const val ARMED_FIRST_ALPHA = 0.14f
+private const val ARMED_SECOND_ALPHA = 0.28f
+private const val ARMED_BORDER_ALPHA = 0.7f
 private const val PLAYING_ALPHA = 0.10f
 private const val DIMMED_ALPHA = 0.4f
 
