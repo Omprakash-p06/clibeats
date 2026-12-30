@@ -11,11 +11,14 @@
 
 package com.clibeats.data.download
 
+import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import coil.ImageLoader
 import com.clibeats.data.lyrics.ByteArraySource
@@ -72,38 +75,80 @@ class DownloadExporter
             redownload: suspend (ExportableDownload) -> ExportableDownload?,
         ): ExportResult =
             withContext(Dispatchers.IO) {
-                val items = store.exportableDownloads(songIds).filter { it.providerId != "local" }
-                val sources = items.associateWith { OpusExport.sourceFormat(it.file) }
-                val upgradeCount = sources.values.count { it == null }
                 val parentDocUri = parentDocumentUri(treeUri)
                 val existingNames = listChildNames(parentDocUri).toMutableSet()
-                var exported = 0
-                var redownloaded = 0
-                var attempted = 0
-                for ((original, format) in sources) {
-                    coroutineContext.ensureActive()
-                    val item =
-                        if (format == null) {
-                            attempted++
-                            onProgress("Re-downloading $attempted of $upgradeCount in Opus…")
-                            val replacement = redownload(original)
-                            onProgress(null)
-                            if (replacement == null) continue
-                            redownloaded++
-                            replacement
-                        } else {
-                            original
-                        }
-                    if (exportSong(item, parentDocUri, existingNames)) exported++
+                exportItems(
+                    songIds = songIds,
+                    folderLabel = labelFor(treeUri),
+                    existingNames = existingNames,
+                    onProgress = onProgress,
+                    redownload = redownload,
+                ) { tempFile, targetName ->
+                    copyFileToTree(tempFile, parentDocUri, targetName)
+                    scanExportedDocument(parentDocUri, targetName, AUDIO_OGG_MIME)
                 }
-                ExportResult(exported, items.size - exported, labelFor(treeUri), redownloaded)
             }
+
+        /**
+         * Exports downloaded songs directly into `Internal Storage / Music / CLIBeats` without
+         * requiring a manual SAF folder picker.
+         */
+        suspend fun exportDownloadsToDefaultMusicFolder(
+            songIds: Set<String>?,
+            onProgress: (String?) -> Unit,
+            redownload: suspend (ExportableDownload) -> ExportableDownload?,
+        ): ExportResult =
+            withContext(Dispatchers.IO) {
+                val existingNames = listDefaultMusicFolderNames().toMutableSet()
+                exportItems(
+                    songIds = songIds,
+                    folderLabel = DEFAULT_EXPORT_FOLDER_LABEL,
+                    existingNames = existingNames,
+                    onProgress = onProgress,
+                    redownload = redownload,
+                ) { tempFile, targetName ->
+                    copyFileToDefaultMusicFolder(tempFile, targetName)
+                }
+            }
+
+        private suspend fun exportItems(
+            songIds: Set<String>?,
+            folderLabel: String,
+            existingNames: MutableSet<String>,
+            onProgress: (String?) -> Unit,
+            redownload: suspend (ExportableDownload) -> ExportableDownload?,
+            writeTarget: (File, String) -> Unit,
+        ): ExportResult {
+            val items = store.exportableDownloads(songIds).filter { it.providerId != "local" }
+            val sources = items.associateWith { OpusExport.sourceFormat(it.file) }
+            val upgradeCount = sources.values.count { it == null }
+            var exported = 0
+            var redownloaded = 0
+            var attempted = 0
+            for ((original, format) in sources) {
+                coroutineContext.ensureActive()
+                val item =
+                    if (format == null) {
+                        attempted++
+                        onProgress("Re-downloading $attempted of $upgradeCount in Opus…")
+                        val replacement = redownload(original)
+                        onProgress(null)
+                        if (replacement == null) continue
+                        redownloaded++
+                        replacement
+                    } else {
+                        original
+                    }
+                if (exportSong(item, existingNames, writeTarget)) exported++
+            }
+            return ExportResult(exported, items.size - exported, folderLabel, redownloaded)
+        }
 
         @Suppress("ThrowsCount")
         private suspend fun exportSong(
             item: ExportableDownload,
-            parentDocUri: Uri,
             existingNames: MutableSet<String>,
+            writeTarget: (File, String) -> Unit,
         ): Boolean {
             var temp: File? = null
             return try {
@@ -118,9 +163,8 @@ class DownloadExporter
                 coroutineContext.ensureActive()
                 val baseName = sanitizeBaseName(metadata.title, metadata.artist)
                 val targetName = uniqueFileName(baseName, existingNames)
-                copyFileToTree(temp, parentDocUri, targetName)
+                writeTarget(temp, targetName)
                 existingNames.add(targetName.lowercase())
-                scanExportedDocument(parentDocUri, targetName, "audio/ogg")
                 true
             } catch (e: CancellationException) {
                 throw e
@@ -307,11 +351,91 @@ class DownloadExporter
             return names
         }
 
+        @Suppress("ThrowsCount")
+        private fun copyFileToDefaultMusicFolder(
+            sourceFile: File,
+            displayName: String,
+        ) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values =
+                    ContentValues().apply {
+                        put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
+                        put(MediaStore.Audio.Media.MIME_TYPE, AUDIO_OGG_MIME)
+                        put(MediaStore.Audio.Media.RELATIVE_PATH, DEFAULT_EXPORT_RELATIVE_PATH)
+                        put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                        put(MediaStore.Audio.Media.IS_PENDING, 1)
+                    }
+                val uri =
+                    resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IOException("Cannot create $displayName in $DEFAULT_EXPORT_FOLDER_LABEL")
+                try {
+                    val expectedBytes = sourceFile.length()
+                    val out = resolver.openOutputStream(uri, "w") ?: throw IOException("Cannot open $displayName")
+                    val written = streamFileToOutput(sourceFile, out)
+                    if (written != expectedBytes) throw IOException("Exported byte count mismatch for $displayName")
+                    val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                } catch (e: Exception) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw e
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+                val targetDir = File(musicDir, DEFAULT_EXPORT_SUBDIR)
+                if (!targetDir.exists() && !targetDir.mkdirs()) {
+                    throw IOException("Cannot create $DEFAULT_EXPORT_FOLDER_LABEL")
+                }
+                val targetFile = File(targetDir, displayName)
+                sourceFile.copyTo(targetFile, overwrite = false)
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(targetFile.absolutePath),
+                    arrayOf(AUDIO_OGG_MIME),
+                    null,
+                )
+            }
+        }
+
+        private fun listDefaultMusicFolderNames(): Set<String> {
+            val names = HashSet<String>()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val projection = arrayOf(MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.RELATIVE_PATH)
+                runCatching {
+                    context.contentResolver.query(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        projection,
+                        "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?",
+                        arrayOf("${Environment.DIRECTORY_MUSIC}/%"),
+                        null,
+                    )?.use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val rel = cursor.getString(1).orEmpty().replace('\\', '/').trimEnd('/')
+                            if (rel.equals(DEFAULT_EXPORT_FOLDER_LABEL, ignoreCase = true)) {
+                                cursor.getString(0)?.takeIf { it.isNotBlank() }?.let { names.add(it.lowercase()) }
+                            }
+                        }
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+                val dir = File(musicDir, DEFAULT_EXPORT_SUBDIR)
+                dir.listFiles()?.forEach { file -> if (file.isFile) names.add(file.name.lowercase()) }
+            }
+            return names
+        }
+
         private fun labelFor(treeUri: Uri): String =
             runCatching { DocumentsContract.getTreeDocumentId(treeUri).substringAfter(':').ifBlank { "/" } }
                 .getOrDefault("selected folder")
 
         companion object {
+            const val DEFAULT_EXPORT_SUBDIR = "CLIBeats"
+            const val DEFAULT_EXPORT_FOLDER_LABEL = "Music/$DEFAULT_EXPORT_SUBDIR"
+            private const val DEFAULT_EXPORT_RELATIVE_PATH = "$DEFAULT_EXPORT_FOLDER_LABEL/"
+            private const val AUDIO_OGG_MIME = "audio/ogg"
             private const val BUFFER_SIZE = 64 * 1024
             private const val MAX_COVER_BYTES = 300_000
             private const val MAX_BASE_NAME = 120

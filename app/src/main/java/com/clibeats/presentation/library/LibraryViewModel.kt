@@ -222,9 +222,10 @@ class LibraryViewModel
                         folderSort = GroupSort.A_TO_Z,
                         trackSort = sorts.trackSort,
                     )
+                val localFolderPlaylists = buildLocalFolderPlaylists(sources.localPlaylists)
                 val emptyForMode =
                     when (sources.mode) {
-                        LibraryMode.FOLDERS -> folders.isEmpty()
+                        LibraryMode.FOLDERS -> folders.isEmpty() && localFolderPlaylists.isEmpty()
                         else -> sources.filteredTracks.isEmpty()
                     }
                 if (emptyForMode) {
@@ -236,6 +237,7 @@ class LibraryViewModel
                         artists = buildArtists(sources.filteredTracks, counts, sorts.artistSort, last),
                         albums = buildAlbums(sources.filteredTracks, counts, sorts.albumSort, last),
                         folders = folders,
+                        localFolderPlaylists = localFolderPlaylists,
                     )
                 }
             }.stateIn(
@@ -293,7 +295,12 @@ class LibraryViewModel
         fun stepBack(): Boolean =
             when (val current = _opened.value) {
                 is OpenedGroup.FolderPlaylist -> {
-                    _opened.value = OpenedGroup.Folder(current.folderPath)
+                    _opened.value =
+                        if (current.fromHub) {
+                            OpenedGroup.LocalPlaylistsHub
+                        } else {
+                            OpenedGroup.Folder(current.folderPath)
+                        }
                     true
                 }
                 null -> false

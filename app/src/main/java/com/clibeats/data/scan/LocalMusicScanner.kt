@@ -262,6 +262,7 @@ class LocalMusicScanner
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                     DocumentsContract.Document.COLUMN_MIME_TYPE,
                     DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                    DocumentsContract.Document.COLUMN_SIZE,
                 )
             while (pending.isNotEmpty()) {
                 val (parentId, parentPath) = pending.removeLast()
@@ -281,12 +282,14 @@ class LocalMusicScanner
                         val mime = c.getString(COL_MIME).orEmpty()
                         val path = PlaylistFileParser.normalize(if (parentPath.isEmpty()) name else "$parentPath/$name")
                         val modified = if (c.isNull(COL_MODIFIED)) 0L else c.getLong(COL_MODIFIED)
+                        val sizeBytes = if (c.isNull(COL_SIZE)) -1L else c.getLong(COL_SIZE)
                         when {
+                            name.startsWith(".") -> Unit
                             mime == DocumentsContract.Document.MIME_TYPE_DIR -> pending.add(docId to path)
                             // Checked before isAudio: M3U mime types start with "audio/".
                             PlaylistFileParser.isPlaylistFile(mime, name) ->
                                 playlists += AudioDoc(docId, name, modified, path)
-                            isAudio(mime, name) -> result += AudioDoc(docId, name, modified, path)
+                            isAudio(mime, name) && sizeBytes != 0L -> result += AudioDoc(docId, name, modified, path)
                             name.substringAfterLast('.', "").lowercase() in ANIMATED_COVER_EXTENSIONS ->
                                 images += AudioDoc(docId, name, modified, path)
                         }
@@ -331,12 +334,24 @@ class LocalMusicScanner
                     MediaStore.Audio.Media.MIME_TYPE,
                     MediaStore.Audio.Media.DATE_MODIFIED,
                     pathColumn,
+                    MediaStore.Audio.Media.SIZE,
                 )
-            val selection =
+            val baseSelection =
                 if (useRelPath) {
-                    "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Audio.Media.RELATIVE_PATH} = ?"
+                    "(${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? OR ${MediaStore.Audio.Media.RELATIVE_PATH} = ?)"
                 } else {
                     "$pathColumn LIKE ?"
+                }
+            val selection =
+                buildString {
+                    append(baseSelection)
+                    append(" AND ${MediaStore.Audio.Media.SIZE} > 0")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        append(" AND ${MediaStore.Audio.Media.IS_PENDING} = 0")
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        append(" AND ${MediaStore.Audio.Media.IS_TRASHED} = 0")
+                    }
                 }
             val args = if (useRelPath) arrayOf("Music/%", "Music") else arrayOf("%/Music/%")
             context.contentResolver.query(
@@ -353,7 +368,8 @@ class LocalMusicScanner
                     val rawModified = if (c.isNull(MEDIA_COL_MODIFIED)) 0L else c.getLong(MEDIA_COL_MODIFIED)
                     val modifiedMs = rawModified * MS_PER_SEC
                     val rawPath = c.getString(MEDIA_COL_PATH).orEmpty()
-                    if (name.isBlank() || !isAudio(mime, name)) continue
+                    val sizeBytes = if (c.isNull(MEDIA_COL_SIZE)) 0L else c.getLong(MEDIA_COL_SIZE)
+                    if (!isValidMediaStoreEntry(name, mime, sizeBytes, rawPath)) continue
                     val folderInPrimary = extractPrimaryMusicDir(rawPath, useRelPath)
                     val docId = "primary:$folderInPrimary/$name"
                     val subDir = folderInPrimary.removePrefix("Music").trim('/')
@@ -551,6 +567,7 @@ class LocalMusicScanner
             private const val MEDIA_COL_MIME = 2
             private const val MEDIA_COL_MODIFIED = 3
             private const val MEDIA_COL_PATH = 4
+            private const val MEDIA_COL_SIZE = 5
             private const val MS_PER_SEC = 1_000L
             private const val UNKNOWN_ARTIST = "Unknown Artist"
             private const val UNKNOWN_ALBUM = "Unknown Album"
@@ -565,6 +582,7 @@ class LocalMusicScanner
             private const val COL_NAME = 1
             private const val COL_MIME = 2
             private const val COL_MODIFIED = 3
+            private const val COL_SIZE = 4
             private const val DB_CHUNK = 500
             private val AUDIO_EXTENSIONS =
                 setOf("flac", "mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "alac", "weba", "mka")
@@ -577,9 +595,22 @@ class LocalMusicScanner
                 mime: String,
                 name: String,
             ): Boolean {
+                if (name.isBlank() || name.startsWith(".")) return false
                 val extension = name.substringAfterLast('.', "").lowercase()
                 val unplayable = extension == "lrc" || extension in UNPLAYABLE_EXTENSIONS || mime.contains("aiff")
                 return !unplayable && (mime.startsWith("audio/") || extension in AUDIO_EXTENSIONS)
+            }
+
+            /** Filters out orphaned/zero-byte/pending/hidden MediaStore ghost rows (e.g. `_size = NULL`). */
+            internal fun isValidMediaStoreEntry(
+                name: String,
+                mime: String,
+                sizeBytes: Long,
+                rawPath: String,
+            ): Boolean {
+                if (sizeBytes <= 0L || !isAudio(mime, name)) return false
+                val segments = rawPath.replace('\\', '/').split('/')
+                return segments.none { it.startsWith(".") }
             }
         }
     }

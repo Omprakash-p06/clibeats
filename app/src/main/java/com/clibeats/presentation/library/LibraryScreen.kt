@@ -151,8 +151,15 @@ fun LibraryScreen(
         val success = state as? LibraryUiState.Success
         if (mode == LibraryMode.FOLDERS) {
             val count = success?.folders?.size ?: 0
+            val plCount = success?.localFolderPlaylists?.size ?: 0
+            val summary =
+                buildString {
+                    append("> $count ${if (count == 1) "folder" else "folders"}")
+                    if (plCount > 0) append(" · $plCount ${if (plCount == 1) "playlist" else "playlists"}")
+                    append(" · A–Z")
+                }
             Text(
-                text = "> $count ${if (count == 1) "folder" else "folders"} · A–Z",
+                text = summary,
                 style = MaterialTheme.typography.labelSmall,
                 color = CliBeatsTextSecondary,
                 modifier = Modifier.padding(bottom = 8.dp),
@@ -252,9 +259,11 @@ fun LibraryScreen(
                         LibraryMode.FOLDERS ->
                             FolderBrowser(
                                 folders = currentState.folders,
+                                localPlaylists = currentState.localFolderPlaylists,
                                 listState = foldersListState,
                                 onOpenFolder = { folder -> viewModel.open(OpenedGroup.Folder(folder.path)) },
                                 onPlayFolder = { folder -> viewModel.playGroup(folder.tracks, 0, folder.name) },
+                                onOpenPlaylistsHub = { viewModel.open(OpenedGroup.LocalPlaylistsHub) },
                             )
                         LibraryMode.PLAYLISTS -> Unit
                     }
@@ -614,6 +623,30 @@ private fun OpenedGroupView(
     menuTrack?.let { SongActionsSheet(track = it, onDismiss = { menuTrack = null }) }
     bulkAddTracks?.let { AddToPlaylistDialog(tracks = it, onDismiss = { bulkAddTracks = null }) }
 
+    if (opened is OpenedGroup.LocalPlaylistsHub) {
+        Column(modifier = Modifier.fillMaxSize().background(CliBeatsBackground)) {
+            Box(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp)) {
+                LibraryModeToggle(mode = mode, onSelect = viewModel::setMode)
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                LocalPlaylistsHubView(
+                    playlists = success.localFolderPlaylists,
+                    onBack = { viewModel.open(null) },
+                    onOpenPlaylist = { entry ->
+                        viewModel.open(
+                            OpenedGroup.FolderPlaylist(
+                                playlistId = entry.playlist.id,
+                                folderPath = entry.filePath,
+                                fromHub = true,
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+        return true
+    }
+
     if (opened is OpenedGroup.Folder) {
         val folder = success.folders.firstOrNull { it.path.equals(opened.path, ignoreCase = true) }
         if (folder == null) {
@@ -633,7 +666,7 @@ private fun OpenedGroupView(
                     playingTrackId = playingId,
                     onBack = { viewModel.open(null) },
                     onOpenPlaylist = { pl ->
-                        viewModel.open(OpenedGroup.FolderPlaylist(pl.id, folder.path))
+                        viewModel.open(OpenedGroup.FolderPlaylist(pl.id, folder.path, fromHub = false))
                     },
                     onPlayTracks = viewModel::playGroup,
                     onSwipeRight = trackActions::swipeRight,
@@ -659,7 +692,9 @@ private fun OpenedGroupView(
 
     if (opened is OpenedGroup.FolderPlaylist) {
         val resolved = openedFolderPlaylist
-        BackHandler { viewModel.open(OpenedGroup.Folder(opened.folderPath)) }
+        val backTarget: OpenedGroup =
+            if (opened.fromHub) OpenedGroup.LocalPlaylistsHub else OpenedGroup.Folder(opened.folderPath)
+        BackHandler { viewModel.open(backTarget) }
         Column(modifier = Modifier.fillMaxSize().background(CliBeatsBackground)) {
             Box(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp)) {
                 LibraryModeToggle(mode = mode, onSelect = viewModel::setMode)
@@ -678,7 +713,7 @@ private fun OpenedGroupView(
                         } else {
                             "No matching songs found. Rescan in Settings → Local Music."
                         },
-                    onBackClick = { viewModel.open(OpenedGroup.Folder(opened.folderPath)) },
+                    onBackClick = { viewModel.open(backTarget) },
                     onTrackClick = { list, index -> viewModel.playGroup(list, index, pl?.name ?: "Playlist") },
                     onRemoveClick = null,
                     removeLabel = "",
@@ -721,7 +756,7 @@ private fun OpenedGroupView(
                         coverUrl = album.artworkUrl,
                     )
                 }
-            is OpenedGroup.Folder, is OpenedGroup.FolderPlaylist -> null
+            is OpenedGroup.Folder, is OpenedGroup.FolderPlaylist, OpenedGroup.LocalPlaylistsHub -> null
         }
     if (detail == null) {
         LaunchedEffect(opened) { viewModel.open(null) }

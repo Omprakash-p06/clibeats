@@ -489,6 +489,7 @@ fun SettingsScreen(
                                     MoveFromCacheUi(
                                         isMoving = movingFromCache,
                                         message = moveMessage,
+                                        onMoveAllDefault = { viewModel.exportDownloadsToDefaultFolder() },
                                         onMoveAll = {
                                             pendingMoveTarget = MoveTarget.AllDownloads
                                             pickMoveFolder.launch(null)

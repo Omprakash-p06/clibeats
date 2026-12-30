@@ -326,6 +326,12 @@ class TrackDownloadManager
             onProgress: (String?) -> Unit = {},
         ): ExportResult? = exporter?.exportDownloads(treeUri, songIds, onProgress, ::redownloadForExport)
 
+        /** Copies downloaded songs directly into `Internal Storage / Music / CLIBeats`. */
+        suspend fun exportDownloadsToDefaultMusicFolder(
+            songIds: Set<String>? = null,
+            onProgress: (String?) -> Unit = {},
+        ): ExportResult? = exporter?.exportDownloadsToDefaultMusicFolder(songIds, onProgress, ::redownloadForExport)
+
         private suspend fun redownloadForExport(item: ExportableDownload): ExportableDownload? =
             downloadSlots.withPermit {
                 OpusExport.redownload(item, context.cacheDir, fetcher, store)?.also { replacement ->

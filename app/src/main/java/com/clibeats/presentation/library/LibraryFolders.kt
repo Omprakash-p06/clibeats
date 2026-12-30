@@ -5,19 +5,26 @@ package com.clibeats.presentation.library
 import com.clibeats.domain.model.Playlist
 import com.clibeats.domain.model.Track
 
-/** One local music folder: its tracks and any `.m3u` / `.m3u8` / `.pls` playlists inside it. */
+/** One local music folder containing audio tracks. */
 data class FolderGroup(
     val path: String,
     val name: String,
     val parentPath: String,
     val tracks: List<Track>,
-    val playlists: List<Playlist>,
+    val playlists: List<Playlist> = emptyList(),
     val playCount: Int,
     val artworkUrl: String?,
 ) {
     val trackCount: Int get() = tracks.size
     val playlistCount: Int get() = playlists.size
 }
+
+/** One local `.m3u` / `.m3u8` / `.pls` file playlist with its storage path for the Folders → Playlists hub. */
+data class LocalFolderPlaylist(
+    val playlist: Playlist,
+    val folderPath: String,
+    val filePath: String,
+)
 
 /**
  * Extracts a clean folder path from a local SAF document id such as
@@ -28,20 +35,33 @@ internal fun extractFolderPath(
     compositeId: String,
     prefix: String,
 ): String {
-    val raw = compositeId.removePrefix(prefix)
-    val afterVolume = if (':' in raw) raw.substringAfter(':') else raw
-    val normalized = afterVolume.replace('\\', '/').trimStart('/')
+    val normalized = extractFilePath(compositeId, prefix)
     val dir = normalized.substringBeforeLast('/', "").trimEnd('/')
     return dir.ifBlank { DEFAULT_FOLDER_LABEL }
 }
 
 /**
- * Groups local tracks and local `.m3u` / `.m3u8` / `.pls` file playlists by their parent directory.
+ * Extracts a clean file path from a local document id such as
+ * `"localpl:primary:Music/English.m3u8"` → `"Music/English.m3u8"`.
  */
-@Suppress("LongParameterList")
+internal fun extractFilePath(
+    compositeId: String,
+    prefix: String,
+): String {
+    val raw = compositeId.removePrefix(prefix)
+    val afterVolume = if (':' in raw) raw.substringAfter(':') else raw
+    return afterVolume.replace('\\', '/').trimStart('/').ifBlank { DEFAULT_FOLDER_LABEL }
+}
+
+/**
+ * Groups local audio tracks by their parent directory (only music folders with tracks).
+ * Local `.m3u` / `.m3u8` / `.pls` playlists are kept separate via [buildLocalFolderPlaylists]
+ * so they appear under the dedicated Playlists entry at the bottom of Library → Folders.
+ */
+@Suppress("LongParameterList", "UnusedParameter")
 internal fun buildFolders(
     localTracks: List<Track>,
-    localPlaylists: List<Playlist>,
+    localPlaylists: List<Playlist> = emptyList(),
     playCounts: Map<String, Int>,
     lastPlayed: Map<String, Long>,
     folderSort: GroupSort,
@@ -53,21 +73,9 @@ internal fun buildFolders(
         tracksByFolder.getOrPut(path.lowercase()) { mutableListOf() } += path to track
     }
 
-    val playlistsByFolder = LinkedHashMap<String, MutableList<Pair<String, Playlist>>>()
-    localPlaylists.forEach { playlist ->
-        val path = extractFolderPath(playlist.id, LOCAL_PLAYLIST_PREFIX)
-        playlistsByFolder.getOrPut(path.lowercase()) { mutableListOf() } += path to playlist
-    }
-
-    val allKeys = (tracksByFolder.keys + playlistsByFolder.keys).distinct()
     val groups =
-        allKeys.map { key ->
-            val trackEntries = tracksByFolder[key].orEmpty()
-            val playlistEntries = playlistsByFolder[key].orEmpty()
-            val displayPath =
-                trackEntries.firstOrNull()?.first
-                    ?: playlistEntries.firstOrNull()?.first
-                    ?: DEFAULT_FOLDER_LABEL
+        tracksByFolder.values.map { trackEntries ->
+            val displayPath = trackEntries.first().first
             val sortedTracks =
                 sortTracks(
                     tracks = trackEntries.map { it.second }.distinctBy { it.id },
@@ -75,11 +83,6 @@ internal fun buildFolders(
                     playCounts = playCounts,
                     lastPlayed = lastPlayed,
                 )
-            val sortedPlaylists =
-                playlistEntries
-                    .map { it.second }
-                    .distinctBy { it.id }
-                    .sortedBy { it.name.lowercase() }
             val name = displayPath.substringAfterLast('/').ifBlank { displayPath }
             val parent = displayPath.substringBeforeLast('/', "").takeIf { it != displayPath }.orEmpty()
             FolderGroup(
@@ -87,7 +90,7 @@ internal fun buildFolders(
                 name = name,
                 parentPath = parent,
                 tracks = sortedTracks,
-                playlists = sortedPlaylists,
+                playlists = emptyList(),
                 playCount = sortedTracks.sumOf { playCounts[it.id] ?: 0 },
                 artworkUrl = sortedTracks.firstNotNullOfOrNull { it.artworkUrl },
             )
@@ -96,19 +99,29 @@ internal fun buildFolders(
     return sortFolders(groups, folderSort, lastPlayed)
 }
 
+/** Collects all local `.m3u` / `.m3u8` / `.pls` file playlists sorted A–Z with their storage path. */
+internal fun buildLocalFolderPlaylists(localPlaylists: List<Playlist>): List<LocalFolderPlaylist> =
+    localPlaylists
+        .distinctBy { it.id }
+        .map { playlist ->
+            val filePath = extractFilePath(playlist.id, LOCAL_PLAYLIST_PREFIX)
+            val folderPath = extractFolderPath(playlist.id, LOCAL_PLAYLIST_PREFIX)
+            LocalFolderPlaylist(
+                playlist = playlist,
+                folderPath = folderPath,
+                filePath = filePath,
+            )
+        }
+        .sortedWith(compareBy<LocalFolderPlaylist> { it.playlist.name.lowercase() }.thenBy { it.filePath.lowercase() })
+
 private fun sortFolders(
     groups: List<FolderGroup>,
     folderSort: GroupSort,
     lastPlayed: Map<String, Long>,
 ): List<FolderGroup> {
-    // Always keep music folders (with primary "Music" first) at the top, and playlist-only folders at the bottom.
     val priority =
         compareBy<FolderGroup> { folder ->
-            when {
-                folder.trackCount > 0 && folder.name.equals("Music", ignoreCase = true) -> 0
-                folder.trackCount > 0 -> 1
-                else -> 2
-            }
+            if (folder.name.equals("Music", ignoreCase = true)) 0 else 1
         }
     val byName = priority.thenBy { it.name.lowercase() }.thenBy { it.path.lowercase() }
     return when (folderSort) {
@@ -130,7 +143,6 @@ private fun sortFolders(
             groups.sortedWith(
                 priority
                     .thenByDescending { it.trackCount }
-                    .thenByDescending { it.playlistCount }
                     .thenBy { it.name.lowercase() },
             )
     }

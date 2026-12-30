@@ -169,17 +169,33 @@ class SettingsViewModel
             treeUri: Uri,
             songId: String? = null,
         ) {
+            runDownloadExport { manager, onProgress ->
+                manager.exportDownloadsToFolder(treeUri, songId?.let(::setOf), onProgress)
+            }
+        }
+
+        /** Copies downloaded songs (all, or [songId]) directly into `Internal Storage / Music / CLIBeats`. */
+        fun exportDownloadsToDefaultFolder(songId: String? = null) {
+            runDownloadExport(rescanLocalAfter = true) { manager, onProgress ->
+                manager.exportDownloadsToDefaultMusicFolder(songId?.let(::setOf), onProgress)
+            }
+        }
+
+        private fun runDownloadExport(
+            rescanLocalAfter: Boolean = false,
+            export: suspend (TrackDownloadManager, (String?) -> Unit) -> com.clibeats.data.download.ExportResult?,
+        ) {
             val manager = downloadManager ?: return
             if (_movingFromCache.value) return
             viewModelScope.launch {
                 _movingFromCache.value = true
                 _moveMessage.value = null
                 try {
-                    val result =
-                        manager.exportDownloadsToFolder(treeUri, songId?.let(::setOf)) { progress ->
-                            _moveMessage.value = progress
-                        }
+                    val result = export(manager) { progress -> _moveMessage.value = progress }
                     _moveMessage.value = formatExportResult(result)
+                    if (rescanLocalAfter && (result?.exportedCount ?: 0) > 0) {
+                        scanAllFolders(force = false)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

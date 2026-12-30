@@ -52,7 +52,7 @@ class LibraryFoldersTest {
     }
 
     @Test
-    fun `buildFolders groups tracks by directory and attaches m3u8 playlists in the same folder`() {
+    fun `buildFolders keeps only music folders and buildLocalFolderPlaylists keeps playlists separate with paths`() {
         val tracks =
             listOf(
                 localTrack("primary:Music/Rock/b.mp3", "Beta", addedAt = 100L),
@@ -63,6 +63,7 @@ class LibraryFoldersTest {
         val playlists =
             listOf(
                 localPlaylist("primary:Music/Rock/best.m3u8", "Best Rock", "rock/best.m3u8", 2),
+                localPlaylist("primary:Music/English.m3u8", "English", "english.m3u8", 116),
                 localPlaylist("primary:Music/PlaylistsOnly/mix.m3u8", "Mix", "playlistsonly/mix.m3u8", 5),
             )
 
@@ -76,17 +77,19 @@ class LibraryFoldersTest {
                 trackSort = TrackSort.RECENT,
             )
 
-        // Primary "Music" folder first, then other music folders A-Z, then playlist-only folders at bottom.
-        assertThat(folders.map { it.name }).containsExactly("Music", "Jazz", "Rock", "PlaylistsOnly").inOrder()
+        // Only music folders with tracks appear (playlist-only folders do not clutter the folder list).
+        assertThat(folders.map { it.name }).containsExactly("Music", "Jazz", "Rock").inOrder()
         val rock = folders.first { it.name == "Rock" }
         assertThat(rock.path).isEqualTo("Music/Rock")
         assertThat(rock.parentPath).isEqualTo("Music")
         assertThat(rock.tracks.map { it.title }).containsExactly("Alpha", "Beta").inOrder()
-        assertThat(rock.playlists.map { it.name }).containsExactly("Best Rock")
+        assertThat(rock.playlists).isEmpty()
 
-        val playlistsOnly = folders.first { it.name == "PlaylistsOnly" }
-        assertThat(playlistsOnly.tracks).isEmpty()
-        assertThat(playlistsOnly.playlists.map { it.name }).containsExactly("Mix")
+        val hubPlaylists = buildLocalFolderPlaylists(playlists)
+        assertThat(hubPlaylists.map { it.playlist.name }).containsExactly("Best Rock", "English", "Mix").inOrder()
+        assertThat(hubPlaylists.map { it.filePath })
+            .containsExactly("Music/Rock/best.m3u8", "Music/English.m3u8", "Music/PlaylistsOnly/mix.m3u8")
+            .inOrder()
     }
 
     @Test

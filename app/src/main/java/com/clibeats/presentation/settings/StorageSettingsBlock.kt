@@ -73,10 +73,11 @@ internal fun formatMb(mb: Int): String =
 
 private fun trimZeros(number: String): String = if ('.' in number) number.trimEnd('0').trimEnd('.') else number
 
-/** State + actions for exporting downloaded songs to a folder the user picks. */
+/** State + actions for exporting downloaded songs to Music/CLIBeats or a picked folder. */
 internal class MoveFromCacheUi(
     val isMoving: Boolean = false,
     val message: String? = null,
+    val onMoveAllDefault: () -> Unit = {},
     val onMoveAll: () -> Unit = {},
     val onMoveSingle: (String) -> Unit = {},
 )
@@ -294,6 +295,20 @@ internal fun DownloadsSettingsBlock(
                 color = accent,
             )
             if (downloadedItems.isNotEmpty()) {
+                TuiButton(
+                    text = if (moveCache.isMoving) "EXPORTING..." else "EXPORT TO MUSIC/CLIBEATS",
+                    enabled = !moveCache.isMoving,
+                    onClick = moveCache.onMoveAllDefault,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "Export downloaded songs to Music/CLIBeats" },
+                )
+                Text(
+                    text = "Default: Internal Storage / Music / CLIBeats",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 TuiButton(
                     text = if (moveCache.isMoving) "EXPORTING..." else "EXPORT TO FOLDER",
                     enabled = !moveCache.isMoving,

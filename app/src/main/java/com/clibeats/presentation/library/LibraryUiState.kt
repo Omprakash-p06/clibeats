@@ -13,6 +13,7 @@ sealed interface LibraryUiState {
         val artists: List<ArtistGroup>,
         val albums: List<AlbumGroup>,
         val folders: List<FolderGroup> = emptyList(),
+        val localFolderPlaylists: List<LocalFolderPlaylist> = emptyList(),
     ) : LibraryUiState
 }
 
@@ -81,8 +82,11 @@ sealed interface OpenedGroup {
         val path: String,
     ) : OpenedGroup
 
+    data object LocalPlaylistsHub : OpenedGroup
+
     data class FolderPlaylist(
         val playlistId: String,
         val folderPath: String,
+        val fromHub: Boolean = true,
     ) : OpenedGroup
 }

@@ -68,20 +68,23 @@ import com.clibeats.presentation.theme.LocalAccentColor
 
 /**
  * Local storage Folders browser inside Library: always sorted A–Z with no cluttering sort bar,
- * showing each music folder with song count, embedded `.m3u8` playlist count, and clean A–Z scrollbar.
+ * showing each music folder with song count, and a dedicated Playlists entry always pinned at
+ * the bottom below the music folders when local `.m3u8` / `.m3u` / `.pls` playlists exist.
  */
 @Composable
 internal fun FolderBrowser(
     folders: List<FolderGroup>,
+    localPlaylists: List<LocalFolderPlaylist> = emptyList(),
     listState: LazyListState,
     onOpenFolder: (FolderGroup) -> Unit,
     onPlayFolder: (FolderGroup) -> Unit,
+    onOpenPlaylistsHub: () -> Unit = {},
 ) {
     AlphabetFastScrollbar(
         listState = listState,
         labels = folders.map { it.name },
         alphabetical = true,
-        enabled = true,
+        enabled = folders.isNotEmpty(),
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(
@@ -97,7 +100,217 @@ internal fun FolderBrowser(
                     onPlay = { onPlayFolder(folder) },
                 )
             }
+            if (localPlaylists.isNotEmpty()) {
+                item(key = "local_playlists_hub_entry") {
+                    PlaylistsHubEntryRow(
+                        playlistCount = localPlaylists.size,
+                        onClick = onOpenPlaylistsHub,
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun PlaylistsHubEntryRow(
+    playlistCount: Int,
+    onClick: () -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    val shape = RoundedCornerShape(6.dp)
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(CliBeatsSurface)
+                .border(1.dp, accent.copy(alpha = 0.55f), shape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(FOLDER_ICON_BOX)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(CliBeatsSurfaceVariant)
+                    .border(1.dp, CliBeatsDivider, RoundedCornerShape(4.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.QueueMusic,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Playlists",
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = CliBeatsTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (playlistCount == 1) "1 local playlist" else "$playlistCount local playlists",
+                style = MaterialTheme.typography.labelSmall,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(text = "›", style = MaterialTheme.typography.titleLarge, color = accent)
+    }
+}
+
+/**
+ * Dedicated local Playlists list opened from the Playlists entry at the bottom of Library → Folders.
+ * Lists every local `.m3u` / `.m3u8` / `.pls` file playlist alongside its full storage path.
+ */
+@Composable
+internal fun LocalPlaylistsHubView(
+    playlists: List<LocalFolderPlaylist>,
+    onBack: () -> Unit,
+    onOpenPlaylist: (LocalFolderPlaylist) -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val accent = LocalAccentColor.current
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .background(CliBeatsSurface)
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = "Back to folders",
+                    tint = CliBeatsTextPrimary,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.QueueMusic,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Playlists",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CliBeatsTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text =
+                        if (playlists.size == 1) {
+                            "1 local playlist (.m3u8 / .m3u / .pls)"
+                        } else {
+                            "${playlists.size} local playlists (.m3u8 / .m3u / .pls)"
+                        },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CliBeatsTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        HorizontalDivider(thickness = 1.dp, color = CliBeatsDivider)
+        if (playlists.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "> No local playlist files found.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CliBeatsTextSecondary,
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+                contentPadding = PaddingValues(top = 10.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(playlists, key = { "hub_${it.playlist.id}" }) { entry ->
+                    LocalHubPlaylistRow(entry = entry, onClick = { onOpenPlaylist(entry) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalHubPlaylistRow(
+    entry: LocalFolderPlaylist,
+    onClick: () -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    val shape = RoundedCornerShape(6.dp)
+    val trackWord = if (entry.playlist.trackCount == 1) "track" else "tracks"
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(CliBeatsSurface)
+                .border(1.dp, CliBeatsBorderInactive, shape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(CliBeatsSurfaceVariant)
+                    .border(1.dp, CliBeatsDivider, RoundedCornerShape(4.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.QueueMusic,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.playlist.name,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = CliBeatsTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = entry.filePath,
+                style = MaterialTheme.typography.labelSmall,
+                color = CliBeatsTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${entry.playlist.trackCount} $trackWord",
+                style = MaterialTheme.typography.labelSmall,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 1.dp),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(text = "›", style = MaterialTheme.typography.titleLarge, color = accent)
     }
 }
 
