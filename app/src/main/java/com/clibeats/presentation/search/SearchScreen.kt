@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -35,10 +34,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,7 +49,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -61,17 +59,18 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.clibeats.domain.model.HomeItem
 import com.clibeats.domain.model.Track
+import com.clibeats.presentation.component.AddToPlaylistDialog
 import com.clibeats.presentation.component.CliConfirmDialog
+import com.clibeats.presentation.component.ProviderSwitcher
 import com.clibeats.presentation.component.SongActionsSheet
+import com.clibeats.presentation.component.SongTableHeader
 import com.clibeats.presentation.component.SongTableRow
 import com.clibeats.presentation.component.TrackActionsViewModel
 import com.clibeats.presentation.component.TrackArtwork
@@ -95,9 +94,6 @@ fun SearchScreen(
     toggleSourceRequested: Boolean = false,
     onToggleSourceHandled: () -> Unit = {},
 ) {
-    LaunchedEffect(toggleSourceRequested) {
-        if (toggleSourceRequested) onToggleSourceHandled()
-    }
     val searchFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(focusRequested) {
@@ -114,6 +110,9 @@ fun SearchScreen(
     val playingId by trackActions.playingTrackId.collectAsStateWithLifecycle()
     val query by viewModel.query.collectAsStateWithLifecycle()
     val state by viewModel.searchResults.collectAsStateWithLifecycle()
+    val providerName by viewModel.activeProviderName.collectAsStateWithLifecycle()
+    val activeProviderId by viewModel.activeProviderId.collectAsStateWithLifecycle()
+    var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
     val playlists by viewModel.playlistResults.collectAsStateWithLifecycle()
@@ -123,7 +122,18 @@ fun SearchScreen(
     val resultsListState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     var confirmClearRecent by remember { mutableStateOf(false) }
-    var searchSource by rememberSaveable { mutableStateOf(SearchSourceFilter.ALL) }
+    val isLocal = activeProviderId == UnifiedSearchMerger.LOCAL_PROVIDER_ID
+
+    LaunchedEffect(toggleSourceRequested) {
+        if (toggleSourceRequested) {
+            if (opened != null) {
+                viewModel.closePlaylist()
+            } else {
+                viewModel.toggleSource()
+            }
+            onToggleSourceHandled()
+        }
+    }
 
     if (confirmClearRecent) {
         CliConfirmDialog(
@@ -151,7 +161,7 @@ fun SearchScreen(
             value = query,
             onValueChange = viewModel::onQueryChange,
             label = "Search",
-            placeholder = "Search local library and online…",
+            placeholder = "What do you want to play?",
             modifier = Modifier.semantics { contentDescription = "Search music" },
             focusRequester = searchFocus,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -182,16 +192,21 @@ fun SearchScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        SearchSourceFilterBar(
-            selected = searchSource,
-            onSelect = { searchSource = it },
+        ProviderSwitcher(
+            providers = viewModel.providers,
+            activeProviderId = activeProviderId,
+            onSelect = viewModel::setActiveProvider,
         )
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        TuiBlock(title = "Search Results", modifier = Modifier.weight(1f)) {
+        TuiBlock(title = "Search Results — $providerName", modifier = Modifier.weight(1f)) {
             if (query.isBlank()) {
-                val filteredRecent = filterTracksBySearchSource(recentSearches, searchSource)
+                val filteredRecent =
+                    recentSearches.filter { track ->
+                        val localTrack = track.providerId == UnifiedSearchMerger.LOCAL_PROVIDER_ID
+                        if (isLocal) localTrack else !localTrack
+                    }
                 if (filteredRecent.isEmpty()) {
                     SearchIdleState()
                 } else {
@@ -214,47 +229,57 @@ fun SearchScreen(
                 }
                 return@TuiBlock
             }
-            if (state is SearchUiState.Idle) {
-                SearchIdleState()
-            } else {
-                val results = state as? SearchUiState.Success
-                val songs = filterTracksBySearchSource(results?.tracks.orEmpty(), searchSource)
-                val showOnline = searchSource != SearchSourceFilter.LOCAL
-                SearchResultsList(
-                    tracks = songs,
-                    playlists = if (showOnline) playlists else emptyList(),
-                    showPlaylistsSection = showOnline,
-                    playlistStatus = playlistStatus,
-                    onRetryPlaylists = viewModel::retryPlaylists,
-                    playlistsExpanded = playlistsExpanded,
-                    onTogglePlaylists = viewModel::togglePlaylistsExpanded,
-                    onPlaylistClick = viewModel::openPlaylist,
-                    onlineLoading = showOnline && (state is SearchUiState.Loading || results?.onlineLoading == true),
-                    onlineError =
-                        if (showOnline) {
-                            (state as? SearchUiState.Error)?.message ?: results?.onlineError
-                        } else {
-                            null
-                        },
-                    onRetryOnline = viewModel::retrySearch,
-                    listState = resultsListState,
-                    downloadedIds = downloadedIds,
-                    playingTrackId = playingId,
-                    onTrackClick = { index -> viewModel.onPlay(songs, index) },
-                    onAddToQueue = { track ->
-                        trackActions.swipeRight(track)
-                        viewModel.rememberPick(track)
-                    },
-                    onFavorite = { track ->
-                        trackActions.swipeLeft(track)
-                        viewModel.rememberPick(track)
-                    },
-                    onMore = { menuTrack = it },
-                )
+
+            when (val currentState = state) {
+                is SearchUiState.Idle -> SearchIdleState()
+                is SearchUiState.Loading -> SearchLoadingState(providerName)
+                is SearchUiState.Error -> SearchErrorState(currentState.message, onRetry = viewModel::retrySearch)
+                is SearchUiState.Success -> {
+                    val showPlaylists = !isLocal
+                    val hasPlaylistArea = showPlaylists && (playlistsExpanded || playlists.isNotEmpty())
+                    if (currentState.tracks.isEmpty() && !hasPlaylistArea) {
+                        SearchNoResultsState()
+                    } else {
+                        SearchResultsList(
+                            tracks = currentState.tracks,
+                            playlists = if (showPlaylists) playlists else emptyList(),
+                            showPlaylistsSection = showPlaylists,
+                            playlistStatus = playlistStatus,
+                            onRetryPlaylists = viewModel::retryPlaylists,
+                            playlistsExpanded = playlistsExpanded,
+                            onTogglePlaylists = viewModel::togglePlaylistsExpanded,
+                            onPlaylistClick = viewModel::openPlaylist,
+                            listState = resultsListState,
+                            downloadedIds = downloadedIds,
+                            playingTrackId = playingId,
+                            onTrackClick = { index -> viewModel.onPlay(currentState.tracks, index) },
+                            onAddToQueue = { track ->
+                                trackActions.swipeRight(track)
+                                viewModel.rememberPick(track)
+                            },
+                            onFavorite = { track ->
+                                trackActions.swipeLeft(track)
+                                viewModel.rememberPick(track)
+                            },
+                            onPlayNext = { track ->
+                                trackActions.playNext(track)
+                                viewModel.rememberPick(track)
+                            },
+                            onAddToPlaylist = { track ->
+                                playlistPickerTrack = track
+                                viewModel.rememberPick(track)
+                            },
+                            onMore = { menuTrack = it },
+                        )
+                    }
+                }
             }
         }
     }
 
+    playlistPickerTrack?.let { track ->
+        AddToPlaylistDialog(track = track, onDismiss = { playlistPickerTrack = null })
+    }
     menuTrack?.let { track ->
         SongActionsSheet(track = track, onDismiss = { menuTrack = null }, onPicked = viewModel::rememberPick)
     }
@@ -305,7 +330,6 @@ private fun RecentSearchesList(
                 onSwipeRight = { onAddToQueue(track) },
                 onSwipeLeft = { onFavorite(track) },
                 onLongPress = { onMore(track) },
-                actions = { TrackSourceIndicator(isLocal = track.providerId == UnifiedSearchMerger.LOCAL_PROVIDER_ID) },
             )
         }
     }
@@ -319,9 +343,63 @@ private fun SearchIdleState() {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "> Type a query to search local & online tracks...",
+            text = "> Type a query to search...",
             style = MaterialTheme.typography.bodyMedium,
             color = CliBeatsTextSecondary,
+        )
+    }
+}
+
+@Suppress("FunctionNaming")
+@Composable
+private fun SearchLoadingState(providerName: String) {
+    val accent = LocalAccentColor.current
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        CircularProgressIndicator(
+            color = accent,
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(24.dp),
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = "Searching $providerName…",
+            style = MaterialTheme.typography.bodyMedium,
+            color = CliBeatsTextSecondary,
+        )
+    }
+}
+
+@Suppress("FunctionNaming")
+@Composable
+private fun SearchErrorState(
+    message: String,
+    onRetry: () -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    Column(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = "> $message",
+            style = MaterialTheme.typography.bodyMedium,
+            color = CliBeatsTextSecondary,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "[ RETRY ]",
+            style = MaterialTheme.typography.labelMedium,
+            color = accent,
+            modifier =
+                Modifier
+                    .border(1.dp, accent)
+                    .clickable(role = Role.Button, onClick = onRetry)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
         )
     }
 }
@@ -352,18 +430,16 @@ private fun SearchResultsList(
     playlistsExpanded: Boolean = false,
     onTogglePlaylists: () -> Unit = {},
     onPlaylistClick: (HomeItem.Collection) -> Unit = {},
-    onlineLoading: Boolean = false,
-    onlineError: String? = null,
-    onRetryOnline: () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     downloadedIds: Set<String> = emptySet(),
     playingTrackId: String? = null,
     onTrackClick: (Int) -> Unit,
     onAddToQueue: (Track) -> Unit,
     onFavorite: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit,
+    onAddToPlaylist: (Track) -> Unit,
     onMore: (Track) -> Unit,
 ) {
-    val accent = LocalAccentColor.current
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         if (showPlaylistsSection) {
             item(key = "playlists") {
@@ -377,20 +453,9 @@ private fun SearchResultsList(
                 }
             }
         }
-        if (tracks.isEmpty() && !onlineLoading && onlineError == null) {
-            item { SearchNoResultsState() }
-        }
         if (tracks.isNotEmpty()) {
             item(key = "songs_header") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "> SONGS",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accent,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
-                    )
-                    HorizontalDivider(thickness = 1.dp, color = CliBeatsDivider)
-                }
+                SongTableHeader()
             }
         }
         itemsIndexed(
@@ -414,57 +479,35 @@ private fun SearchResultsList(
                 onSwipeRight = { onAddToQueue(track) },
                 onSwipeLeft = { onFavorite(track) },
                 onLongPress = { onMore(track) },
-                actions = { TrackSourceIndicator(isLocal = track.providerId == UnifiedSearchMerger.LOCAL_PROVIDER_ID) },
+                actions = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { onPlayNext(track) },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.PlaylistPlay,
+                                contentDescription = "Play next",
+                                tint = CliBeatsTextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onAddToPlaylist(track) },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.PlaylistAdd,
+                                contentDescription = "Add to playlist",
+                                tint = CliBeatsTextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                },
             )
         }
-        if (onlineLoading) {
-            item(key = "online_loading_footer") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(
-                        color = accent,
-                        strokeWidth = 1.5.dp,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Loading online results…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CliBeatsTextSecondary,
-                    )
-                }
-            }
-        } else if (onlineError != null) {
-            item(key = "online_error_footer") {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "$onlineError · Retry",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CliBeatsTextSecondary,
-                        modifier = Modifier.clickable(onClick = onRetryOnline).padding(8.dp),
-                    )
-                }
-            }
-        }
     }
-}
-
-/** Non-interactive source badge at the rightmost edge of each search result row. */
-@Suppress("FunctionNaming")
-@Composable
-private fun TrackSourceIndicator(isLocal: Boolean) {
-    Icon(
-        imageVector = if (isLocal) Icons.Outlined.Smartphone else Icons.Outlined.Language,
-        contentDescription = if (isLocal) "Local song" else "Online song",
-        tint = CliBeatsTextSecondary.copy(alpha = SOURCE_ICON_ALPHA),
-        modifier = Modifier.padding(end = 2.dp).size(16.dp),
-    )
 }
 
 /** Format duration milliseconds as "m:ss" or "h:mm:ss". */
@@ -481,7 +524,7 @@ internal fun formatDuration(durationMs: Long): String {
     }
 }
 
-/** Collapsible playlists header near the top of search results (collapsed by default per new query). */
+/** Collapsible playlists header near the top of online search results (collapsed by default per new query). */
 @Suppress("FunctionNaming")
 @Composable
 private fun CollapsiblePlaylistResults(
@@ -569,56 +612,6 @@ private fun OpenedSearchPlaylist(
 }
 
 private const val SEARCH_FOCUS_FRAMES = 3
-private const val SOURCE_ICON_ALPHA = 0.72f
-
-private enum class SearchSourceFilter(
-    val label: String,
-) {
-    ALL("ALL"),
-    ONLINE("ONLINE"),
-    LOCAL("LOCAL"),
-}
-
-private fun filterTracksBySearchSource(
-    tracks: List<Track>,
-    source: SearchSourceFilter,
-): List<Track> =
-    when (source) {
-        SearchSourceFilter.ALL -> tracks
-        SearchSourceFilter.ONLINE -> tracks.filter { it.providerId != UnifiedSearchMerger.LOCAL_PROVIDER_ID }
-        SearchSourceFilter.LOCAL -> tracks.filter { it.providerId == UnifiedSearchMerger.LOCAL_PROVIDER_ID }
-    }
-
-@Suppress("FunctionNaming")
-@Composable
-private fun SearchSourceFilterBar(
-    selected: SearchSourceFilter,
-    onSelect: (SearchSourceFilter) -> Unit,
-) {
-    val accent = LocalAccentColor.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        SearchSourceFilter.entries.forEach { option ->
-            val isSelected = option == selected
-            Text(
-                text = if (isSelected) "[● ${option.label}]" else "[ ${option.label} ]",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isSelected) accent else CliBeatsTextSecondary,
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .semantics { this.selected = isSelected }
-                        .border(1.dp, if (isSelected) accent else CliBeatsDivider)
-                        .clickable(role = Role.Tab) { onSelect(option) }
-                        .padding(vertical = 7.dp),
-            )
-        }
-    }
-}
 
 @Suppress("FunctionNaming")
 @Composable

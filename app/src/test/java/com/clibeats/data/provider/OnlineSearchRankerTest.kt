@@ -109,4 +109,49 @@ class OnlineSearchRankerTest {
         assertThat(tracks.first().title).isEqualTo("Yajamana")
         assertThat(tracks.first().artist).isEqualTo("Vijay Prakash")
     }
+
+    @Test
+    fun `toTrackList extracts itemSectionRenderer rows and ranker demotes 29-min jukeboxes`() {
+        val payload =
+            """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [
+                            {
+                              "itemSectionRenderer": {
+                                "contents": [{
+                                  "musicResponsiveListItemRenderer": {
+                                    "playlistItemData": {"videoId": "itemSec1234"},
+                                    "flexColumns": [
+                                      {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Yajamana (From \"Yajamana\")"}]}}},
+                                      {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Vijay Prakash"}, {"text": " • "}, {"text": "4:03"}]}}}
+                                    ]
+                                  }
+                                }]
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+            """.trimIndent()
+        val response = json.decodeFromString(SearchResponse.serializer(), payload)
+        val parsed = response.toTrackList()
+        assertThat(parsed.map { it.id }).containsExactly("itemSec1234")
+
+        val jukebox =
+            ytTrack("jb1", "Yajamana Kannada Movie Songs - Video Jukebox", "SGV")
+                .copy(durationMs = 29 * 60_000L, isVideo = true)
+        val ranked = OnlineSearchRanker.rank("Yajamana", listOf(jukebox, parsed.first()))
+        assertThat(ranked.first().id).isEqualTo("itemSec1234")
+    }
 }

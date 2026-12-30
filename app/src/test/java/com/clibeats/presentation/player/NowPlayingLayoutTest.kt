@@ -35,9 +35,10 @@ class NowPlayingLayoutTest {
     fun `cover and waveform scale with safe height across navigation modes`() {
         for ((width, height) in listOf(360 to 698, 360 to 726, 411 to 852, 432 to 920)) {
             val layout = nowPlayingLayout(width.dp, height.dp)
-            assertThat(layout.artworkLimit.value).isWithin(0.1f).of(height * 0.4f)
-            assertThat(layout.waveformFullHeight.value).isWithin(0.1f).of(height * 0.22f)
-            assertThat(estimatedArtworkWidthFill(width.toFloat(), height.toFloat())).isAtLeast(0.78f)
+            val contentWidth = width - layout.horizontalPadding.value * 2
+            assertThat(layout.artworkLimit.value).isWithin(0.1f).of(minOf(contentWidth, height * 0.42f))
+            assertThat(layout.waveformFullHeight.value).isWithin(0.1f).of(height * 0.20f)
+            assertThat(estimatedArtworkWidthFill(width.toFloat(), height.toFloat())).isAtLeast(0.80f)
             assertThat(layout.playButtonSize.value).isAtLeast(64f)
         }
     }
@@ -46,6 +47,6 @@ class NowPlayingLayoutTest {
     fun `limits artwork on narrow phones and keeps controls usable with large type`() {
         assertThat(nowPlayingLayout(320.dp, 900.dp).artworkLimit).isEqualTo(280.dp)
         assertThat(estimatedArtworkWidthFill(360f, 698f, fontScale = 1.15f)).isAtLeast(0.70f)
-        assertThat(nowPlayingLayout(360.dp, 640.dp).waveformFullHeight.value).isAtLeast(140f)
+        assertThat(nowPlayingLayout(360.dp, 640.dp).waveformFullHeight.value).isAtLeast(126f)
     }
 }

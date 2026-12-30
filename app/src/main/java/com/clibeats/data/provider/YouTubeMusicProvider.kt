@@ -121,6 +121,17 @@ class YouTubeMusicProvider
         @Volatile
         private var visionOsBotCheckedUntilMs: Long = 0L
 
+        /**
+         * Learned per signed-in session: `true` once authenticated WEB_REMIX delivers YouTube Premium
+         * high-bitrate audio (>=192 kbps, e.g. itag 141 256 kbps AAC / itag 774 256 kbps Opus); `false`
+         * after consecutive free-tier responses so non-Premium accounts keep the ~180 ms VISIONOS fast path.
+         */
+        @Volatile
+        private var accountHasPremiumAudio: Boolean? = null
+
+        @Volatile
+        private var nonPremiumAuthChecks: Int = 0
+
         /** Tracks whose fast-path stream just failed, so immediate retry skips directly to alternate clients. */
         private val bypassFastPathOnce = ConcurrentHashMap.newKeySet<String>()
 
@@ -307,7 +318,10 @@ class YouTubeMusicProvider
                     songsOnly &&
                         fallbackToUnfiltered &&
                         hasRealContents &&
-                        (tracks.isEmpty() || !OnlineSearchRanker.hasStrongTitleMatch(query, tracks.take(TOP_MATCH_CHECK_COUNT)))
+                        (
+                            tracks.isEmpty() ||
+                                !OnlineSearchRanker.hasExactTitleMatch(query, tracks.take(TOP_MATCH_CHECK_COUNT))
+                        )
                 if (needUnfilteredBoost) {
                     val unfiltered =
                         runCatchingCancellable {
@@ -386,6 +400,8 @@ class YouTubeMusicProvider
             searchCache.clear()
             searchRateLimitUntilMs = 0L
             visionOsBotCheckedUntilMs = 0L
+            accountHasPremiumAudio = null
+            nonPremiumAuthChecks = 0
             poTokenGenerator.invalidate()
             sessionManager?.invalidateSessionAndConnections("auth_changed")
             visionOsStreamResolver?.invalidateVisitorData()
@@ -608,10 +624,14 @@ class YouTubeMusicProvider
             var ipv4TrialTried = false
             var botCheckSeen = false
             val visionOsInCooldown = System.currentTimeMillis() < visionOsBotCheckedUntilMs
+            val preferAuthFirst =
+                isSignedIn &&
+                    WEB_REMIX_AUTH_ID !in excluded &&
+                    (visionOsInCooldown || (tier == StreamTier.HIGH && accountHasPremiumAudio != false))
 
-            // 2. When signed in and anonymous VISIONOS recently hit a bot check on this IP,
-            // go straight to authenticated WEB_REMIX first (zero wasted anonymous calls).
-            if (isSignedIn && visionOsInCooldown && WEB_REMIX_AUTH_ID !in excluded) {
+            // 2. Signed-in High quality (YouTube Premium 256 kbps AAC/Opus) or bot-check cooldown:
+            // resolve via authenticated WEB_REMIX first so Premium subscribers get full high-bitrate streams.
+            if (preferAuthFirst) {
                 val authOutcome =
                     resolveAuthenticatedWebRemix(
                         rawId = rawId,
@@ -621,9 +641,10 @@ class YouTubeMusicProvider
                     )
                 if (authOutcome.ipv4TrialAttempted) ipv4TrialTried = true
                 if (authOutcome.botCheckSeen) botCheckSeen = true
-                authOutcome.verified?.let {
-                    recordVerified(traceId, rawId, it, variant, WEB_REMIX_AUTH_ID)
-                    return ProviderResult.Success(it.url)
+                authOutcome.verified?.let { verified ->
+                    if (tier == StreamTier.HIGH) recordPremiumAudioProbe(verified.bitrate)
+                    recordVerified(traceId, rawId, verified, variant, WEB_REMIX_AUTH_ID)
+                    return ProviderResult.Success(verified.url)
                 }
             }
 
@@ -677,8 +698,8 @@ class YouTubeMusicProvider
                 }
             }
 
-            // 4. Signed-in authenticated WEB_REMIX rescue (Cookie + SAPISIDHASH + BotGuard PoToken + JS sig/n)
-            if (isSignedIn && !visionOsInCooldown && WEB_REMIX_AUTH_ID !in excluded) {
+            // 4. Signed-in authenticated WEB_REMIX rescue (if not already tried first above)
+            if (isSignedIn && !preferAuthFirst && WEB_REMIX_AUTH_ID !in excluded) {
                 val authOutcome =
                     resolveAuthenticatedWebRemix(
                         rawId = rawId,
@@ -688,9 +709,10 @@ class YouTubeMusicProvider
                     )
                 if (authOutcome.ipv4TrialAttempted) ipv4TrialTried = true
                 if (authOutcome.botCheckSeen) botCheckSeen = true
-                authOutcome.verified?.let {
-                    recordVerified(traceId, rawId, it, variant, WEB_REMIX_AUTH_ID)
-                    return ProviderResult.Success(it.url)
+                authOutcome.verified?.let { verified ->
+                    if (tier == StreamTier.HIGH) recordPremiumAudioProbe(verified.bitrate)
+                    recordVerified(traceId, rawId, verified, variant, WEB_REMIX_AUTH_ID)
+                    return ProviderResult.Success(verified.url)
                 }
             }
 
@@ -762,6 +784,19 @@ class YouTubeMusicProvider
                 message = "Failed to resolve stream for $rawId: $lastErrorMessage",
                 cause = PlaybackException.StreamResolutionFailed(lastErrorMessage),
             )
+        }
+
+        private fun recordPremiumAudioProbe(bitrateBps: Int) {
+            if (bitrateBps >= PREMIUM_AUDIO_THRESHOLD_BPS) {
+                accountHasPremiumAudio = true
+                nonPremiumAuthChecks = 0
+            } else if (accountHasPremiumAudio == null && bitrateBps > 0) {
+                val checks = nonPremiumAuthChecks + 1
+                nonPremiumAuthChecks = checks
+                if (checks >= NON_PREMIUM_PROBE_LIMIT) {
+                    accountHasPremiumAudio = false
+                }
+            }
         }
 
         private suspend fun resolveVisitorForPlayer(): String? =
@@ -1319,3 +1354,5 @@ private const val LIKED_PLAYLISTS_BROWSE_ID = "FEmusic_liked_playlists"
 private const val MAX_LIBRARY_PLAYLIST_PAGES = 2
 private const val MAX_PLAYLIST_CONTINUATIONS = 5
 private const val TOP_MATCH_CHECK_COUNT = 5
+private const val PREMIUM_AUDIO_THRESHOLD_BPS = 192_000
+private const val NON_PREMIUM_PROBE_LIMIT = 2

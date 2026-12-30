@@ -283,8 +283,8 @@ internal fun DownloadsSettingsBlock(
             Text(text = formatSize(downloadedBytes), style = MaterialTheme.typography.headlineSmall, color = accent)
             Text(
                 text =
-                    "Saved for offline in the best quality YouTube Music has, with their covers and lyrics. " +
-                        "Export copies them to a folder and keeps them downloaded here.",
+                    "Saved privately inside app storage (files/downloads/) with covers and lyrics — " +
+                        "clearing cache never removes downloads. Export copies them to any folder.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

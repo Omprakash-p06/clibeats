@@ -11,6 +11,21 @@ import com.clibeats.domain.search.LocalTrackMatcher
  * preserving YouTube Music's popularity signal and pushing karaoke/slowed/reverb noise down.
  */
 internal object OnlineSearchRanker {
+    /** True when at least one track in [tracks] has an exact base-title match for [query]. */
+    fun hasExactTitleMatch(
+        query: String,
+        tracks: List<Track>,
+    ): Boolean {
+        val needle = LocalTrackMatcher.normalize(query)
+        if (needle.isEmpty() || tracks.isEmpty()) return false
+        val tokens = needle.split(' ').filter { it.isNotEmpty() }
+        val queryNoiseTerms = NOISE_TERMS.filter { it in needle }.toSet()
+        return tracks.any { track ->
+            titleMatchScore(needle, tokens, track) >= EXACT_TITLE_BONUS &&
+                noisePenalty(track, queryNoiseTerms) == 0
+        }
+    }
+
     /** True when at least one track in [tracks] has a strong title match for [query]. */
     fun hasStrongTitleMatch(
         query: String,
@@ -39,7 +54,7 @@ internal object OnlineSearchRanker {
                 val fullFieldScore = combinedFieldScore(tokens, track)
                 val positionScore = (MAX_POSITION_BONUS - index * POSITION_DECAY).coerceAtLeast(0)
                 val audioBonus = if (!track.isVideo) AUDIO_BONUS else 0
-                val noisePenalty = noisePenalty(track.title, queryNoiseTerms)
+                val noisePenalty = noisePenalty(track, queryNoiseTerms)
                 titleScore + fullFieldScore + positionScore + audioBonus - noisePenalty
             }
             .map { it.value }
@@ -85,12 +100,17 @@ internal object OnlineSearchRanker {
     ): Boolean = " $needle " in " $haystack "
 
     private fun noisePenalty(
-        title: String,
+        track: Track,
         allowedNoiseTerms: Set<String>,
     ): Int {
-        val lower = title.lowercase()
+        val lower = track.title.lowercase()
         val hasNoise = NOISE_TERMS.any { term -> term !in allowedNoiseTerms && term in lower }
-        return if (hasNoise) NOISE_PENALTY else 0
+        val isLongCompilation =
+            track.durationMs > MAX_SINGLE_SONG_MS &&
+                "jukebox" !in allowedNoiseTerms &&
+                "full album" !in allowedNoiseTerms &&
+                "mashup" !in allowedNoiseTerms
+        return if (hasNoise || isLongCompilation) NOISE_PENALTY else 0
     }
 
     /** Strips movie/video suffixes so `"Yajamana (From \"Yajamana\")"` compares its core title `"Yajamana"`. */
@@ -124,7 +144,17 @@ internal object OnlineSearchRanker {
             "teaser",
             "interview",
             "making of",
+            "jukebox",
+            "full album",
+            "mashup",
+            "nonstop",
+            "non-stop",
+            "dialogue",
+            "full movie",
+            "promo",
         )
+
+    private const val MAX_SINGLE_SONG_MS = 12 * 60_000L
 
     private const val EXACT_TITLE_BONUS = 48
     private const val PREFIX_TITLE_BONUS = 32

@@ -63,6 +63,7 @@ class SearchReliabilityTest {
         server.start()
         appPreferences = mock()
         playbackRepository = mock()
+        whenever(appPreferences.activeProviderId).thenReturn(flowOf("youtube_music"))
         whenever(appPreferences.autoplayEnabled).thenReturn(flowOf(true))
         whenever(appPreferences.recentSearchTracks).thenReturn(flowOf(emptyList()))
     }
@@ -168,7 +169,7 @@ class SearchReliabilityTest {
         }
 
     @Test
-    fun `retry with unchanged query fires fresh online request without touching local results`() =
+    fun `retry with unchanged query fires fresh online request cleanly`() =
         runTest {
             val localCalls = AtomicInteger(0)
             val onlineCalls = AtomicInteger(0)
@@ -191,28 +192,24 @@ class SearchReliabilityTest {
             val vm = SearchViewModel(registry(online, local), appPreferences, playbackRepository)
 
             vm.onQueryChange("Nod krai")
-            testDispatcher.scheduler.runCurrent()
-            assertThat(localCalls.get()).isEqualTo(1)
-
             advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
+            assertThat(localCalls.get()).isEqualTo(0)
             assertThat(onlineCalls.get()).isEqualTo(1)
-            val afterFail = vm.searchResults.value as SearchUiState.Success
-            assertThat(afterFail.tracks).containsExactly(localTrack)
-            assertThat(afterFail.onlineError).contains("403")
+            val afterFail = vm.searchResults.value as SearchUiState.Error
+            assertThat(afterFail.message).contains("403")
 
-            // Press Retry with exact same query -> online fires fresh attempt #2, local is NOT re-queried!
+            // Press Retry with exact same query -> online fires fresh attempt #2.
             vm.retrySearch()
             testDispatcher.scheduler.runCurrent()
             assertThat(onlineCalls.get()).isEqualTo(2)
-            assertThat(localCalls.get()).isEqualTo(1)
+            assertThat(localCalls.get()).isEqualTo(0)
             val recovered = vm.searchResults.value as SearchUiState.Success
-            assertThat(recovered.tracks).containsExactly(localTrack, onlineTrack).inOrder()
-            assertThat(recovered.onlineError).isNull()
+            assertThat(recovered.tracks).containsExactly(onlineTrack)
         }
 
     @Test
-    fun `failed local search preserves online results and failed playlist search preserves songs`() =
+    fun `failed playlist search preserves online songs`() =
         runTest {
             val onlineTrack = track("yt:1", "Blinding Lights", "The Weeknd", "youtube_music")
             val local = fakeProvider("local") { ProviderResult.Error("DB busy") }
@@ -235,7 +232,6 @@ class SearchReliabilityTest {
 
             val state = vm.searchResults.value as SearchUiState.Success
             assertThat(state.tracks).containsExactly(onlineTrack)
-            assertThat(state.onlineError).isNull()
             assertThat(vm.playlistResults.value).isEmpty()
             assertThat(vm.playlistStatus.value.failed).isTrue()
         }

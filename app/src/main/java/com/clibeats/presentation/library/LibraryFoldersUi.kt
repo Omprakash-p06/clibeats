@@ -208,13 +208,7 @@ internal fun OpenedFolderView(
     BackHandler(onBack = onBack)
     val accent = LocalAccentColor.current
     val listState = rememberLazyListState()
-    val playlistHeaderCount =
-        if (folder.playlists.isNotEmpty()) {
-            1 + folder.playlists.size + 1
-        } else {
-            0
-        }
-    val trackHeaderOffset = playlistHeaderCount + 1
+    val trackHeaderOffset = 1
     val alphabetical = trackSort == TrackSort.A_TO_Z || trackSort == TrackSort.ARTIST
     val scrollLabels =
         if (trackSort == TrackSort.ARTIST) {
@@ -317,23 +311,6 @@ internal fun OpenedFolderView(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
-                if (folder.playlists.isNotEmpty()) {
-                    item(key = "folder_pl_header") {
-                        Text(
-                            text = "> PLAYLISTS IN THIS FOLDER (.M3U8) · ${folder.playlists.size}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = accent,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 6.dp),
-                        )
-                    }
-                    items(folder.playlists, key = { "fpl_${it.id}" }) { pl ->
-                        FolderPlaylistRow(playlist = pl, onClick = { onOpenPlaylist(pl) })
-                    }
-                    item(key = "folder_pl_spacer") {
-                        Spacer(Modifier.height(10.dp))
-                        HorizontalDivider(thickness = 1.dp, color = CliBeatsDivider)
-                    }
-                }
                 if (folder.tracks.isNotEmpty()) {
                     item(key = "folder_tracks_header") {
                         SongTableHeader()
@@ -354,7 +331,26 @@ internal fun OpenedFolderView(
                             onLongPress = { onLongPress(track) },
                         )
                     }
-                } else if (folder.playlists.isEmpty()) {
+                }
+                if (folder.playlists.isNotEmpty()) {
+                    if (folder.tracks.isNotEmpty()) {
+                        item(key = "folder_pl_spacer") {
+                            Spacer(Modifier.height(12.dp))
+                            HorizontalDivider(thickness = 1.dp, color = CliBeatsDivider)
+                        }
+                    }
+                    item(key = "folder_pl_header") {
+                        Text(
+                            text = "> PLAYLISTS IN THIS FOLDER (.M3U8) · ${folder.playlists.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accent,
+                            modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+                        )
+                    }
+                    items(folder.playlists, key = { "fpl_${it.id}" }) { pl ->
+                        FolderPlaylistRow(playlist = pl, onClick = { onOpenPlaylist(pl) })
+                    }
+                } else if (folder.tracks.isEmpty()) {
                     item(key = "folder_empty") {
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(24.dp),

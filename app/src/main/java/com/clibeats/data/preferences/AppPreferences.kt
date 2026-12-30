@@ -625,7 +625,7 @@ class AppPreferences
                     tabSwipe = it[Keys.GESTURE_TABS] ?: true,
                     nowPlayingSwipeDown = it[Keys.GESTURE_NP_DOWN] ?: true,
                     nowPlayingSwipeUp = it[Keys.GESTURE_NP_UP] ?: true,
-                    dragSongs = it[Keys.DRAG_SONGS] ?: false,
+                    dragSongs = it[Keys.DRAG_SONGS] ?: true,
                     artworkSwipe = it[Keys.GESTURE_PLAYER_SWIPE] ?: true,
                     miniPlayerSwipe = it[Keys.GESTURE_MINI_SWIPE] ?: it[Keys.GESTURE_PLAYER_SWIPE] ?: true,
                 )

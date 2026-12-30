@@ -102,22 +102,26 @@ private fun LazyListScope.orderedExploreFeed(
     actions: FeedActions,
     exploreActions: ExploreActions,
 ) {
-    val trendingShelf = visibleShelves.firstOrNull { it.title.startsWith("Trending", ignoreCase = true) }
+    val trendingShelves =
+        visibleShelves
+            .filter { it.title.startsWith("Trending", ignoreCase = true) }
+            .sortedBy { if (it.title.startsWith("Trending in", ignoreCase = true)) 0 else 1 }
+    val trendingSet = trendingShelves.toSet()
     val newReleasesShelves =
         visibleShelves.filter { shelf ->
-            shelf != trendingShelf &&
+            shelf !in trendingSet &&
                 (
                     shelf.title.contains("new release", ignoreCase = true) ||
                         shelf.title.contains("new album", ignoreCase = true) ||
                         shelf.title.contains("new music", ignoreCase = true)
                 )
         }
-    val promoted = (listOfNotNull(trendingShelf) + newReleasesShelves).toSet()
+    val promoted = (trendingShelves + newReleasesShelves).toSet()
     val remainingShelves = visibleShelves.filterNot { it in promoted }
 
     exploreFreshFinds(explore, playingTrackId, exploreActions)
-    trendingShelf?.let { shelf ->
-        feedShelfItem(key = "shelf_trending_${shelf.title}", shelf, playingTrackId, actions)
+    trendingShelves.forEachIndexed { idx, shelf ->
+        feedShelfItem(key = "shelf_trending_${idx}_${shelf.title}", shelf, playingTrackId, actions)
     }
     newReleasesShelves.forEachIndexed { idx, shelf ->
         feedShelfItem(key = "shelf_new_${idx}_${shelf.title}", shelf, playingTrackId, actions)

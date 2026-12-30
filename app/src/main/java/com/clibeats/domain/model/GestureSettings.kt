@@ -36,7 +36,7 @@ data class GestureSettings(
     val nowPlayingSwipeDown: Boolean = true,
     /** Swipe up on Now Playing's cover to switch between cover and lyrics. */
     val nowPlayingSwipeUp: Boolean = true,
-    val dragSongs: Boolean = false,
+    val dragSongs: Boolean = true,
     val artworkSwipe: Boolean = true,
     val miniPlayerSwipe: Boolean = true,
     val secondaryRight: SwipeAction = SwipeAction.PLAY_NEXT,

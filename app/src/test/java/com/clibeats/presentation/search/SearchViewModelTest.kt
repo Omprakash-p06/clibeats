@@ -13,7 +13,6 @@ import com.clibeats.domain.provider.MusicProvider
 import com.clibeats.domain.provider.ProviderRegistry
 import com.clibeats.domain.provider.ProviderResult
 import com.clibeats.domain.repository.PlaybackRepository
-import com.clibeats.domain.repository.PlaylistRepository
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +58,9 @@ class SearchViewModelTest {
         autoplayEnabledFlow.value = true
 
         whenever(onlineProvider.providerId).thenReturn("youtube_music")
+        whenever(onlineProvider.displayName).thenReturn("YouTube Music")
         whenever(localProvider.providerId).thenReturn("local")
+        whenever(localProvider.displayName).thenReturn("Local")
         whenever(providerRegistry.getProvider("youtube_music")).thenReturn(onlineProvider)
         whenever(providerRegistry.getProvider("local")).thenReturn(localProvider)
         whenever(providerRegistry.defaultProvider()).thenReturn(onlineProvider)
@@ -78,41 +79,72 @@ class SearchViewModelTest {
     }
 
     @Test
-    fun `failed online search retries on validated handoff while keeping local results usable offline`() =
+    fun `online and local search stay strictly separate and toggleSource switches between them`() =
+        runTest {
+            val localTrack = track("local:bl", "Blinding Lights", "The Weeknd", "local")
+            val onlineTrack = track("yt:bl", "Blinding Lights", "The Weeknd", "youtube_music")
+            whenever(localProvider.search(any(), any())).thenReturn(ProviderResult.Success(listOf(localTrack)))
+            whenever(onlineProvider.search(any(), any())).thenReturn(ProviderResult.Success(listOf(onlineTrack)))
+
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.searchResults.collect() }
+
+            // Starts in Online mode: only online provider runs, only online tracks return.
+            viewModel.onQueryChange("Blinding Lights")
+            advanceTimeBy(500L)
+            testDispatcher.scheduler.runCurrent()
+            val onlineSuccess = viewModel.searchResults.value as SearchUiState.Success
+            assertThat(onlineSuccess.tracks).containsExactly(onlineTrack)
+            verify(onlineProvider, times(1)).search(any(), any())
+            verify(localProvider, times(0)).search(any(), any())
+
+            // Toggle to Local mode: only local provider runs, only local tracks return.
+            viewModel.toggleSource()
+            testDispatcher.scheduler.runCurrent()
+            assertThat(viewModel.activeProviderId.value).isEqualTo("local")
+            val localSuccess = viewModel.searchResults.value as SearchUiState.Success
+            assertThat(localSuccess.tracks).containsExactly(localTrack)
+            verify(localProvider, times(1)).search(any(), any())
+            verify(onlineProvider, times(1)).search(any(), any())
+
+            // New query in Local mode NEVER triggers online search.
+            viewModel.onQueryChange("Starboy")
+            advanceTimeBy(500L)
+            testDispatcher.scheduler.runCurrent()
+            verify(localProvider, times(2)).search(any(), any())
+            verify(onlineProvider, times(1)).search(any(), any())
+
+            // Toggle back to Online mode immediately fetches online results for current query.
+            viewModel.toggleSource()
+            testDispatcher.scheduler.runCurrent()
+            assertThat(viewModel.activeProviderId.value).isEqualTo("youtube_music")
+            verify(onlineProvider, times(2)).search(any(), any())
+        }
+
+    @Test
+    fun `failed online search retries on validated handoff and stays idle once completed`() =
         runTest {
             val monitor = mock<NetworkMonitor>()
             val connections = MutableStateFlow(0L)
             whenever(monitor.connections).thenReturn(connections)
-            val localTrack = track("local:1", "Blinding Lights", "The Weeknd", "local")
-            val onlineRemix = track("yt:2", "Blinding Lights (Remix)", "The Weeknd", "youtube_music")
-            whenever(localProvider.search(any(), any())).thenReturn(ProviderResult.Success(listOf(localTrack)))
+            val onlineTrack = track("yt:2", "Blinding Lights", "The Weeknd", "youtube_music")
             whenever(onlineProvider.search(any(), any()))
-                .thenReturn(ProviderResult.Error("Offline"), ProviderResult.Success(listOf(onlineRemix)))
+                .thenReturn(ProviderResult.Error("Offline"), ProviderResult.Success(listOf(onlineTrack)))
 
             val vm = SearchViewModel(providerRegistry, appPreferences, playbackRepository, network = monitor)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.searchResults.collect() }
 
             vm.onQueryChange("Blinding")
-            testDispatcher.scheduler.runCurrent()
-            // Local match shows immediately before the 300ms online debounce fires!
-            val immediate = vm.searchResults.value as SearchUiState.Success
-            assertThat(immediate.tracks.map { it.id }).containsExactly("local:1")
-            assertThat(immediate.onlineLoading).isTrue()
-
             advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
-            val offline = vm.searchResults.value as SearchUiState.Success
-            assertThat(offline.tracks.map { it.id }).containsExactly("local:1")
-            assertThat(offline.onlineError).isEqualTo("Offline")
+            assertThat(vm.searchResults.value).isEqualTo(SearchUiState.Error("Offline"))
 
-            // Connectivity returns -> online remix merges automatically underneath local track
+            // Connectivity returns -> online search recovers automatically.
             connections.value++
             testDispatcher.scheduler.runCurrent()
             val recovered = vm.searchResults.value as SearchUiState.Success
-            assertThat(recovered.tracks.map { it.id }).containsExactly("local:1", "yt:2").inOrder()
-            assertThat(recovered.onlineError).isNull()
+            assertThat(recovered.tracks).containsExactly(onlineTrack)
 
-            // Further connectivity updates do not re-fetch completed online search
+            // Further connectivity updates do not re-fetch completed online search.
             connections.value++
             testDispatcher.scheduler.runCurrent()
             verify(onlineProvider, times(2)).search(any(), any())
@@ -136,7 +168,6 @@ class SearchViewModelTest {
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                 viewModel.searchResults.collect()
             }
-            whenever(localProvider.search(any(), any())).thenReturn(ProviderResult.Success(emptyList()))
             whenever(onlineProvider.search(any(), any())).thenReturn(ProviderResult.Success(emptyList()))
 
             viewModel.onQueryChange("test")
@@ -149,29 +180,6 @@ class SearchViewModelTest {
             testDispatcher.scheduler.runCurrent()
             assertThat(viewModel.query.value).isEmpty()
             assertThat(viewModel.searchResults.value).isEqualTo(SearchUiState.Idle)
-        }
-
-    @Test
-    fun `online only matches appear directly and error state shows when both local empty and online fails`() =
-        runTest {
-            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-                viewModel.searchResults.collect()
-            }
-            val onlineTrack = track("yt:w", "Wonderwall", "Oasis", "youtube_music")
-            whenever(localProvider.search(any(), any())).thenReturn(ProviderResult.Success(emptyList()))
-            whenever(onlineProvider.search(any(), any())).thenReturn(ProviderResult.Success(listOf(onlineTrack)))
-
-            viewModel.onQueryChange("Wonderwall")
-            advanceTimeBy(500L)
-            testDispatcher.scheduler.runCurrent()
-            val success = viewModel.searchResults.value as SearchUiState.Success
-            assertThat(success.tracks).containsExactly(onlineTrack)
-
-            whenever(onlineProvider.search(any(), any())).thenReturn(ProviderResult.Error("Search failed"))
-            viewModel.onQueryChange("broken query")
-            advanceTimeBy(500L)
-            testDispatcher.scheduler.runCurrent()
-            assertThat(viewModel.searchResults.value).isEqualTo(SearchUiState.Error("Search failed"))
         }
 
     @Test
@@ -213,7 +221,6 @@ class SearchViewModelTest {
 
                     override fun defaultProvider() = suspendingOnline
                 }
-            whenever(localProvider.search(any(), any())).thenReturn(ProviderResult.Success(emptyList()))
 
             val vm = SearchViewModel(registry, appPreferences, playbackRepository)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.searchResults.collect() }
@@ -236,15 +243,10 @@ class SearchViewModelTest {
         }
 
     @Test
-    fun `playlists default collapsed per query and preserve expansion across opening and closing a playlist`() =
+    fun `online playlists default collapsed per query and stay empty in local mode`() =
         runTest {
-            val playlistRepo = mock<PlaylistRepository>()
             val homeRepo = mock<HomeFeedRepository>()
-            val localP = Playlist("lp1", "Blinding Hits", null, null, 3, isOwned = true, providerId = "local")
             val onlineP = HomeItem.Collection("VL1", "Blinding Mix", "YouTube", null, CollectionKind.PLAYLIST)
-            whenever(playlistRepo.getAllPlaylistsAsFlow()).thenReturn(flowOf(listOf(localP)))
-            whenever(playlistRepo.getPlaylistCoversAsFlow()).thenReturn(flowOf(emptyMap()))
-            whenever(playlistRepo.getSongsForPlaylistAsFlow("lp1")).thenReturn(flowOf(emptyList()))
             whenever(homeRepo.searchPlaylists("blinding")).thenReturn(listOf(onlineP))
             whenever(localProvider.search(any(), any())).thenReturn(ProviderResult.Success(emptyList()))
             whenever(onlineProvider.search(any(), any())).thenReturn(ProviderResult.Success(emptyList()))
@@ -255,7 +257,6 @@ class SearchViewModelTest {
                     appPreferences = appPreferences,
                     playbackRepository = playbackRepository,
                     homeFeedRepository = homeRepo,
-                    playlistRepository = playlistRepo,
                 )
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.playlistResults.collect() }
 
@@ -268,76 +269,44 @@ class SearchViewModelTest {
             vm.retrySearch()
             testDispatcher.scheduler.runCurrent()
             verify(homeRepo, times(0)).searchPlaylists(any())
+
             vm.togglePlaylistsExpanded()
             testDispatcher.scheduler.runCurrent()
-            assertThat(vm.playlistResults.value.map { it.title })
-                .containsExactly("Blinding Hits", "Blinding Mix")
-                .inOrder()
+            assertThat(vm.playlistResults.value.map { it.title }).containsExactly("Blinding Mix")
+
             vm.togglePlaylistsExpanded()
             vm.togglePlaylistsExpanded()
             testDispatcher.scheduler.runCurrent()
             verify(homeRepo, times(1)).searchPlaylists("blinding")
             assertThat(vm.playlistsExpanded.value).isTrue()
-            vm.openPlaylist(vm.playlistResults.value.first())
-            testDispatcher.scheduler.runCurrent()
-            assertThat(vm.opened.value?.title).isEqualTo("Blinding Hits")
-            vm.closePlaylist()
-            assertThat(vm.opened.value).isNull()
-            assertThat(vm.playlistsExpanded.value).isTrue()
 
-            // New query resets playlist section back to collapsed
-            vm.onQueryChange("starboy")
+            // Switching to Local hides and collapses online playlists.
+            vm.setActiveProvider("local")
+            testDispatcher.scheduler.runCurrent()
             assertThat(vm.playlistsExpanded.value).isFalse()
+            assertThat(vm.playlistResults.value).isEmpty()
         }
 
     @Test
-    fun `selecting local or online version of identical recording plays that exact provider`() =
+    fun `picking a result adds to recent searches and plays respecting autoplay`() =
         runTest {
-            val localCopy = track("local:bl", "Blinding Lights", "The Weeknd", "local")
-            val onlineCopy = track("yt:bl", "Blinding Lights", "The Weeknd", "youtube_music")
-            whenever(localProvider.search(any(), any())).thenReturn(ProviderResult.Success(listOf(localCopy)))
-            whenever(onlineProvider.search(any(), any())).thenReturn(ProviderResult.Success(listOf(onlineCopy)))
-
-            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.searchResults.collect() }
-
-            viewModel.onQueryChange("Blinding Lights")
-            advanceTimeBy(500L)
-            testDispatcher.scheduler.runCurrent()
-
-            val tracks = (viewModel.searchResults.value as SearchUiState.Success).tracks
-            assertThat(tracks).containsExactly(localCopy, onlineCopy).inOrder()
-
-            // Selecting local row plays the local track
-            viewModel.onPlay(tracks, 0)
+            val t1 = track("yt:1", "Song 1", "Artist", "youtube_music")
+            val t2 = track("yt:2", "Song 2", "Artist", "youtube_music")
+            viewModel.rememberPick(t1)
             testDispatcher.scheduler.advanceUntilIdle()
-            verify(playbackRepository).playFrom(listOf(localCopy), 0, "Search")
-
-            // Selecting online row plays the online track even when identical local copy exists
-            viewModel.onPlay(tracks, 1)
-            testDispatcher.scheduler.advanceUntilIdle()
-            verify(playbackRepository).playFrom(listOf(onlineCopy), 0, "Search")
-        }
-
-    @Test
-    fun `picking a result adds to recent searches and mixed queue playback preserves order and source`() =
-        runTest {
-            val localTrack = track("local:1", "Song 1", "Artist", "local")
-            val onlineTrack = track("yt:2", "Song 2", "Artist", "youtube_music")
-            viewModel.rememberPick(localTrack)
-            testDispatcher.scheduler.advanceUntilIdle()
-            verify(appPreferences, times(1)).addRecentSearchTrack(localTrack)
+            verify(appPreferences, times(1)).addRecentSearchTrack(t1)
 
             // Autoplay on -> single tapped track with Search source
-            viewModel.onPlay(listOf(localTrack, onlineTrack), 1)
+            viewModel.onPlay(listOf(t1, t2), 1)
             testDispatcher.scheduler.advanceUntilIdle()
-            verify(playbackRepository).playFrom(listOf(onlineTrack), 0, "Search")
+            verify(playbackRepository).playFrom(listOf(t2), 0, "Search")
 
-            // Autoplay off -> full mixed local+online queue starting at tapped index
+            // Autoplay off -> full list starting at tapped index
             autoplayEnabledFlow.value = false
             testDispatcher.scheduler.advanceUntilIdle()
-            viewModel.onPlay(listOf(localTrack, onlineTrack), 0)
+            viewModel.onPlay(listOf(t1, t2), 0)
             testDispatcher.scheduler.advanceUntilIdle()
-            verify(playbackRepository).playFrom(listOf(localTrack, onlineTrack), 0, "Search")
+            verify(playbackRepository).playFrom(listOf(t1, t2), 0, "Search")
         }
 
     private fun track(

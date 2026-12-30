@@ -58,6 +58,7 @@ class LibraryFoldersTest {
                 localTrack("primary:Music/Rock/b.mp3", "Beta", addedAt = 100L),
                 localTrack("primary:Music/Rock/a.mp3", "Alpha", addedAt = 500L),
                 localTrack("primary:Music/Jazz/j.flac", "Jazz Tune", addedAt = 200L),
+                localTrack("primary:Music/root.mp3", "Root Song", addedAt = 300L),
             )
         val playlists =
             listOf(
@@ -75,7 +76,8 @@ class LibraryFoldersTest {
                 trackSort = TrackSort.RECENT,
             )
 
-        assertThat(folders.map { it.name }).containsExactly("Jazz", "PlaylistsOnly", "Rock").inOrder()
+        // Primary "Music" folder first, then other music folders A-Z, then playlist-only folders at bottom.
+        assertThat(folders.map { it.name }).containsExactly("Music", "Jazz", "Rock", "PlaylistsOnly").inOrder()
         val rock = folders.first { it.name == "Rock" }
         assertThat(rock.path).isEqualTo("Music/Rock")
         assertThat(rock.parentPath).isEqualTo("Music")

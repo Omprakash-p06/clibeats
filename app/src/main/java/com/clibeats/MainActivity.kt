@@ -157,6 +157,7 @@ private fun AppContent(
     var pendingSearchFocus by remember { mutableStateOf(false) }
     var lastSearchTapAt by remember { mutableLongStateOf(0L) }
     var toggleHomeSource by remember { mutableStateOf(false) }
+    var toggleSearchSource by remember { mutableStateOf(false) }
     var toggleLibraryMode by remember { mutableStateOf(false) }
     var settingsToList by remember { mutableStateOf(false) }
 
@@ -207,6 +208,8 @@ private fun AppContent(
                 } else {
                     pendingSearchFocus = true
                 }
+            } else if (reTapAtRoot) {
+                toggleSearchSource = true
             }
         } else if (reTapAtRoot) {
             when (tab) {
@@ -343,6 +346,8 @@ private fun AppContent(
                                     SearchScreen(
                                         focusRequested = focusSearch,
                                         onFocusHandled = { focusSearch = false },
+                                        toggleSourceRequested = toggleSearchSource,
+                                        onToggleSourceHandled = { toggleSearchSource = false },
                                     )
                                 AppRoute.Library ->
                                     LibraryScreen(

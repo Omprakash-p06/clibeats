@@ -5,10 +5,11 @@ import org.junit.Test
 
 class SongSwipeTest {
     @Test
-    fun `single swipe is default and drag applies only to song rows`() {
+    fun `drag for two actions is default and drag applies only to song rows`() {
         val defaults = com.clibeats.domain.model.GestureSettings()
-        assertThat(songMode(defaults.dragSongs, true, false)).isEqualTo(SwipeMode.STANDARD)
-        assertThat(songMode(true, true, false)).isEqualTo(SwipeMode.DISTANCE)
+        assertThat(defaults.dragSongs).isTrue()
+        assertThat(songMode(defaults.dragSongs, true, false)).isEqualTo(SwipeMode.DISTANCE)
+        assertThat(songMode(false, true, false)).isEqualTo(SwipeMode.STANDARD)
         assertThat(songMode(true, true, true)).isEqualTo(SwipeMode.STANDARD)
         assertThat(songMode(true, false, false)).isEqualTo(SwipeMode.STANDARD)
     }

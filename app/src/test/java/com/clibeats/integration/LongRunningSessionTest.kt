@@ -179,6 +179,7 @@ class LongRunningSessionTest {
                 override fun defaultProvider() = yt
             }
         val prefs = mock<AppPreferences>()
+        whenever(prefs.activeProviderId).thenReturn(flowOf("youtube_music"))
         whenever(prefs.autoplayEnabled).thenReturn(flowOf(true))
         whenever(prefs.recentSearchTracks).thenReturn(flowOf(emptyList()))
         val vm = SearchViewModel(registry, prefs, mock<PlaybackRepository>(), network = monitor)
@@ -227,14 +228,14 @@ class LongRunningSessionTest {
         h.handoff.handleNetworkTransition(h.validated.generation.value)
         val afterHandoff =
             awaitUiState(h.vm) { state ->
-                state is SearchUiState.Success && !state.onlineLoading && state.onlineError == null
+                state is SearchUiState.Success
             } as SearchUiState.Success
 
         assertThat(h.validated.online.value).isTrue()
         assertThat(h.streamCache.get("youtube_music", "vid1")).isNull()
         verify(h.visionOs, atLeastOnce()).invalidateVisitorData()
         verify(h.qualityPolicy, atLeastOnce()).resetObservedThroughput()
-        assertThat(afterHandoff.onlineError).isNull()
+        assertThat(afterHandoff.tracks).isEmpty()
         assertThat(h.session.currentVisitorData()).isEqualTo("VD_2")
     }
 
@@ -248,11 +249,11 @@ class LongRunningSessionTest {
             enqueueVisitorResponse("VD_1")
             h.vm.onQueryChange("first query")
             advanceTimeBy(500L)
-            val phase1 = awaitUiState(h.vm) { it is SearchUiState.Success && !it.onlineLoading }
+            val phase1 = awaitUiState(h.vm) { it is SearchUiState.Success }
             assertThat(phase1).isInstanceOf(SearchUiState.Success::class.java)
             assertThat(h.session.currentVisitorData()).isEqualTo("VD_1")
 
-            // Phase 2: Persistent HTTP 403 (initial 403 + visitor_id + retry 403) while local Nod-Krai stays visible.
+            // Phase 2: Persistent HTTP 403 (initial 403 + visitor_id + retry 403) surfaces Error in online mode.
             searchServer.enqueue(MockResponse().setResponseCode(403))
             enqueueVisitorResponse("VD_RETRY")
             searchServer.enqueue(MockResponse().setResponseCode(403))
@@ -260,10 +261,9 @@ class LongRunningSessionTest {
             advanceTimeBy(500L)
             val degraded =
                 awaitUiState(h.vm) { state ->
-                    state is SearchUiState.Success && !state.onlineLoading && state.onlineError != null
-                } as SearchUiState.Success
-            assertThat(degraded.tracks).containsExactly(h.localTrack)
-            assertThat(degraded.onlineError).contains("403")
+                    state is SearchUiState.Error && state.message.contains("403")
+                } as SearchUiState.Error
+            assertThat(degraded.message).contains("403")
 
             // Phase 3: Handoff Mobile -> Wi-Fi (plus stale mobile teardown) clears IP-locked URLs & recovers.
             verifyHandoffRecovery(h)
@@ -285,7 +285,7 @@ class LongRunningSessionTest {
 
             enqueueVisitorResponse("VD_3")
             h.vm.retrySearch()
-            val afterRetry = awaitUiState(h.vm) { it is SearchUiState.Success && !it.onlineLoading }
+            val afterRetry = awaitUiState(h.vm) { it is SearchUiState.Success }
             assertThat(afterRetry).isInstanceOf(SearchUiState.Success::class.java)
             assertThat(h.session.currentVisitorData()).isEqualTo("VD_3")
             // Two initial requests, three on 403, two after handoff, then one per query/retry.

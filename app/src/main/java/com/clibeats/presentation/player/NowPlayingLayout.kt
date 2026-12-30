@@ -10,7 +10,7 @@ import androidx.compose.ui.unit.lerp
  * Responsive vertical and horizontal metrics for Now Playing, computed from the safe-area container size
  * (after status bar, cutout, and gesture/3-button navigation bar insets) and font scale.
  *
- * Reserve space for the waveform and controls. The square cover can shrink below its 40% cap.
+ * Reserve space for the waveform and controls. The square cover can shrink below its 42% cap.
  */
 internal data class NowPlayingLayout(
     val artworkLimit: Dp,
@@ -43,7 +43,7 @@ internal fun nowPlayingLayout(
     val horizontalPadding = lerp(20.dp, 24.dp, widthT)
     val contentWidth = (availableWidth - horizontalPadding * 2).coerceAtLeast(0.dp)
     val fontExtraDp = ((fontScale - 1f).coerceAtLeast(0f) * FONT_SCALE_EXTRA_DP).dp
-    val artworkLimit = minOf(contentWidth, availableHeight * 0.4f)
+    val artworkLimit = minOf(contentWidth, availableHeight * 0.42f)
     val chromeBudget = availableHeight - artworkLimit - fontExtraDp
     val compact =
         ((SPACIOUS_CHROME_BUDGET_DP - chromeBudget.value) / (SPACIOUS_CHROME_BUDGET_DP - COMPACT_CHROME_BUDGET_DP))
@@ -58,8 +58,8 @@ internal fun nowPlayingLayout(
         afterArtworkGap = lerp(20.dp, 10.dp, compact),
         qualityPillTopGap = lerp(8.dp, 4.dp, compact),
         afterInfoGap = lerp(16.dp, 6.dp, compact),
-        waveformFullHeight = (availableHeight * 0.22f).coerceIn(124.dp, 208.dp),
-        waveformLyricsHeight = (availableHeight * 0.16f).coerceIn(108.dp, 148.dp),
+        waveformFullHeight = (availableHeight * 0.20f).coerceIn(116.dp, 192.dp),
+        waveformLyricsHeight = (availableHeight * 0.145f).coerceIn(100.dp, 138.dp),
         afterWaveformGap = lerp(24.dp, 6.dp, compact),
         volumeRowHeight = lerp(48.dp, 38.dp, compact),
         bottomRowBottomPadding = lerp(4.dp, 0.dp, compact),

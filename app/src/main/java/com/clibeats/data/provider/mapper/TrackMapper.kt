@@ -48,13 +48,26 @@ fun SearchResponse.toTrackList(): List<Track> {
     val otherShelfTracks = mutableListOf<Track>()
 
     for (shelf in shelves) {
-        shelf.nav("musicCardShelfRenderer")?.let { topResultTracks += it.parseCardShelfTracks() }
-        shelf.nav("musicShelfRenderer")?.let { musicShelf ->
-            val target = if (musicShelf.isSongsShelf()) songShelfTracks else otherShelfTracks
-            target += musicShelf.parseMusicShelfTracks()
-        }
+        shelf.collectShelfTracks(topResultTracks, songShelfTracks, otherShelfTracks)
     }
     return (topResultTracks + songShelfTracks + otherShelfTracks).distinctBy { it.id }
+}
+
+private fun JsonElement.collectShelfTracks(
+    topResultTracks: MutableList<Track>,
+    songShelfTracks: MutableList<Track>,
+    otherShelfTracks: MutableList<Track>,
+) {
+    nav("musicCardShelfRenderer")?.let { topResultTracks += it.parseCardShelfTracks() }
+    nav("musicShelfRenderer")?.let { musicShelf ->
+        val target = if (musicShelf.isSongsShelf()) songShelfTracks else otherShelfTracks
+        target += musicShelf.parseMusicShelfTracks()
+    }
+    nav("musicResponsiveListItemRenderer")?.parseTrack()?.let { otherShelfTracks += it }
+    // Unfiltered YouTube Music search wraps individual rows and shelves inside itemSectionRenderer.
+    nav("itemSectionRenderer", "contents")?.safeArray().orEmpty().forEach { inner ->
+        inner.collectShelfTracks(topResultTracks, songShelfTracks, otherShelfTracks)
+    }
 }
 
 private fun JsonElement.parseCardShelfTracks(): List<Track> {

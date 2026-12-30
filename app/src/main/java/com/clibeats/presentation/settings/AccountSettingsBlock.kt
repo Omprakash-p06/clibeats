@@ -176,9 +176,9 @@ private fun SignedInAccountContent(
     }
     Text(
         text =
-            "Your YouTube Music playlists appear in Playlists below local playlists, " +
-                "Spotify Top 50 charts are enabled on Home, and signed-in requests avoid " +
-                "mobile-data rate limits.",
+            "Your YouTube Music playlists appear in Playlists, YouTube Premium accounts get " +
+                "256 kbps high-bitrate audio, Spotify Top 50 charts are enabled on Home, and " +
+                "signed-in requests avoid mobile-data rate limits.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -275,6 +275,11 @@ fun GoogleSignInBenefitsDialog(
                 prefix = "▸",
                 prefixColor = accent,
                 text = "Unlocks Spotify Top 50 charts & fuller Home discovery",
+            )
+            BulletPoint(
+                prefix = "▸",
+                prefixColor = accent,
+                text = "Unlocks 256 kbps high-bitrate audio automatically with YouTube Premium",
             )
             BulletPoint(
                 prefix = "▸",

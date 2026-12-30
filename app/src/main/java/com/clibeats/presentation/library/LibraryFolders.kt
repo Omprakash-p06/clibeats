@@ -101,26 +101,37 @@ private fun sortFolders(
     folderSort: GroupSort,
     lastPlayed: Map<String, Long>,
 ): List<FolderGroup> {
-    val byName = compareBy<FolderGroup> { it.name.lowercase() }.thenBy { it.path.lowercase() }
+    // Always keep music folders (with primary "Music" first) at the top, and playlist-only folders at the bottom.
+    val priority =
+        compareBy<FolderGroup> { folder ->
+            when {
+                folder.trackCount > 0 && folder.name.equals("Music", ignoreCase = true) -> 0
+                folder.trackCount > 0 -> 1
+                else -> 2
+            }
+        }
+    val byName = priority.thenBy { it.name.lowercase() }.thenBy { it.path.lowercase() }
     return when (folderSort) {
         GroupSort.RECENT ->
             groups.sortedWith(
-                compareByDescending<FolderGroup> { folder ->
+                priority.thenByDescending { folder ->
                     folder.tracks.maxOfOrNull { maxOf(lastPlayed[it.id] ?: 0L, it.addedAt) } ?: 0L
-                }.then(byName),
+                }.thenBy { it.name.lowercase() },
             )
         GroupSort.A_TO_Z -> groups.sortedWith(byName)
         GroupSort.MOST_PLAYED ->
             groups.sortedWith(
-                compareByDescending<FolderGroup> { it.playCount }
+                priority
+                    .thenByDescending { it.playCount }
                     .thenByDescending { it.trackCount }
-                    .then(byName),
+                    .thenBy { it.name.lowercase() },
             )
         GroupSort.MOST_SONGS ->
             groups.sortedWith(
-                compareByDescending<FolderGroup> { it.trackCount }
+                priority
+                    .thenByDescending { it.trackCount }
                     .thenByDescending { it.playlistCount }
-                    .then(byName),
+                    .thenBy { it.name.lowercase() },
             )
     }
 }

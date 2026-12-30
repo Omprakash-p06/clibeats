@@ -9,8 +9,6 @@ sealed interface SearchUiState {
 
     data class Success(
         val tracks: List<Track>,
-        val onlineLoading: Boolean = false,
-        val onlineError: String? = null,
     ) : SearchUiState
 
     data class Error(
