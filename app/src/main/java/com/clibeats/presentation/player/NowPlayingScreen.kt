@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -86,6 +85,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -96,6 +97,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -480,177 +482,220 @@ fun NowPlayingScreen(
                     // The queue opens from the button under the controls; no header line, so the cover sits higher.
                     Spacer(Modifier.height(layout.afterHeaderGap))
 
-                    // ── Artwork ──
-                    // A queue pager: swipe the cover left / right to move between this song, the previous one and
-                    // the next queued or suggested one. Each page layers the small (already cached) thumbnail under
-                    // the high-res cover, so a swipe never lands on a blank square.
+                    // ── Artwork + Title/Artist/Quality (or Lyrics + Compact row) ──
+                    // Custom 2-slot placement inside weight(1f) guarantees the title, artist, and
+                    // quality pill sit at the exact vertical midpoint between the cover and the
+                    // waveform on every device, aspect ratio, font scale, and 1- or 2-line title.
                     val artworkDescription = track?.let { "Artwork for ${it.title}" } ?: "No artwork"
                     val coverQueue = queue.ifEmpty { listOfNotNull(track) }
                     val thumbUrl = artworkUrlFor(track?.artworkUrl, ARTWORK_THUMB_PX)
-                    // The cover's area takes all the height left over, so the controls and the icons below them
-                    // sit the same distance from the bottom on every phone; on tall screens the spare room goes
-                    // above and below the cover instead of piling up under the icons.
-                    Box(
+                    val lyricsT = lyricsProgress.coerceIn(0f, 1f)
+                    Layout(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (showLyrics) {
-                            CompositionLocalProvider(LocalLyricsTypography provides lyricsTypography) {
-                                LyricsPanel(
-                                    state = lyricsState,
-                                    playback = state,
-                                    isLocalSong = track?.providerId == "local",
-                                    onSeek = viewModel::seekTo,
-                                    livePosition = viewModel::livePositionMs,
-                                    positionTicks = positionState,
-                                    extras =
-                                        LyricsExtras(
-                                            showTranslation = showTranslation,
-                                            showPronunciation = showPronunciation,
-                                            loading = extrasLoading,
-                                            onToggleTranslation = { viewModel.setShowTranslation(!showTranslation) },
-                                            onTogglePronunciation = {
-                                                viewModel.setShowPronunciation(!showPronunciation)
-                                            },
-                                        ),
-                                    modifier =
-                                        Modifier.graphicsLayer {
-                                            val p = lyricsProgress
-                                            alpha = ((p - LYRICS_FADE_FROM) / (1f - LYRICS_FADE_FROM)).coerceIn(0f, 1f)
-                                            translationY = (1f - p) * -LYRICS_SLIDE_DP.dp.toPx()
-                                        },
-                                    sourceMenu =
-                                        if (track == null || track.providerId == "local") {
-                                            null
-                                        } else {
-                                            LyricsSourceMenu(
-                                                sources = lyricsSources?.takeIf { it.trackId == track.id },
-                                                onOpen = viewModel::loadLyricsSources,
-                                                onPick = viewModel::chooseLyricsSource,
-                                            )
-                                        },
-                                )
+                        content = {
+                            if (showLyrics) {
+                                Box(modifier = Modifier.layoutId(SLOT_LYRICS)) {
+                                    CompositionLocalProvider(LocalLyricsTypography provides lyricsTypography) {
+                                        LyricsPanel(
+                                            state = lyricsState,
+                                            playback = state,
+                                            isLocalSong = track?.providerId == "local",
+                                            onSeek = viewModel::seekTo,
+                                            livePosition = viewModel::livePositionMs,
+                                            positionTicks = positionState,
+                                            extras =
+                                                LyricsExtras(
+                                                    showTranslation = showTranslation,
+                                                    showPronunciation = showPronunciation,
+                                                    loading = extrasLoading,
+                                                    onToggleTranslation = {
+                                                        viewModel.setShowTranslation(!showTranslation)
+                                                    },
+                                                    onTogglePronunciation = {
+                                                        viewModel.setShowPronunciation(!showPronunciation)
+                                                    },
+                                                ),
+                                            modifier =
+                                                Modifier.graphicsLayer {
+                                                    val p = lyricsProgress
+                                                    alpha =
+                                                        ((p - LYRICS_FADE_FROM) / (1f - LYRICS_FADE_FROM))
+                                                            .coerceIn(0f, 1f)
+                                                    translationY = (1f - p) * -LYRICS_SLIDE_DP.dp.toPx()
+                                                },
+                                            sourceMenu =
+                                                if (track == null || track.providerId == "local") {
+                                                    null
+                                                } else {
+                                                    LyricsSourceMenu(
+                                                        sources = lyricsSources?.takeIf { it.trackId == track.id },
+                                                        onOpen = viewModel::loadLyricsSources,
+                                                        onPick = viewModel::chooseLyricsSource,
+                                                    )
+                                                },
+                                        )
+                                    }
+                                }
                             }
-                        }
-                        if (showArtwork) {
+                            if (showArtwork) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .layoutId(SLOT_ARTWORK)
+                                            // Opening lyrics: the cover sinks toward its small spot above the controls.
+                                            .graphicsLayer {
+                                                val p = lyricsProgress
+                                                alpha = (1f - p * ART_FADE_SPEED).coerceIn(0f, 1f)
+                                                val scale = 1f - (1f - ART_MIN_SCALE) * p
+                                                scaleX = scale
+                                                scaleY = scale
+                                                translationY = size.height * ART_SINK * p
+                                            }.clip(RoundedCornerShape(8.dp))
+                                            .then(swipe)
+                                            .then(closeAction)
+                                            .semantics { contentDescription = artworkDescription },
+                                ) {
+                                    ArtworkTrackPager(
+                                        queue = coverQueue,
+                                        currentIndex = state.currentIndex,
+                                        currentTrackId = track?.id,
+                                        swipeEnabled = gestureSettings.artworkSwipe && !showLyrics,
+                                        onSelectQueueIndex = viewModel::onSelectQueueIndex,
+                                    ) { pageTrack, isActive ->
+                                        ArtworkPage(track = pageTrack)
+                                        if (isActive && animatedCoversEnabled && pageTrack.id == track?.id) {
+                                            val holder = syncedAnimatedHolder?.takeIf { activeAnimatedUri != null }
+                                            if (holder != null && canPlayAnimatedArtwork) {
+                                                SyncedAnimatedArtworkView(
+                                                    holder = holder,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else if (activeMotionUrl != null && lyricsProgress < 1f) {
+                                                OnlineAnimatedArtwork(
+                                                    url = activeMotionUrl,
+                                                    playing = state.isPlaying,
+                                                    mirrorFrames = animatedBackground,
+                                                    onFrameMirrored = { mirroredMotionFrame.value = it },
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             Box(
                                 modifier =
                                     Modifier
-                                        .heightIn(max = layout.artworkLimit)
-                                        .aspectRatio(1f, matchHeightConstraintsFirst = true)
-                                        // Opening lyrics: the cover sinks toward its small spot above the controls.
-                                        .graphicsLayer {
-                                            val p = lyricsProgress
-                                            alpha = (1f - p * ART_FADE_SPEED).coerceIn(0f, 1f)
-                                            val scale = 1f - (1f - ART_MIN_SCALE) * p
-                                            scaleX = scale
-                                            scaleY = scale
-                                            translationY = size.height * ART_SINK * p
-                                        }.clip(RoundedCornerShape(8.dp))
-                                        .then(swipe)
-                                        .then(closeAction)
-                                        .semantics { contentDescription = artworkDescription },
+                                        .layoutId(SLOT_INFO)
+                                        .fillMaxWidth()
+                                        .animateContentSize()
+                                        .then(swipe),
                             ) {
-                                ArtworkTrackPager(
-                                    queue = coverQueue,
-                                    currentIndex = state.currentIndex,
-                                    currentTrackId = track?.id,
-                                    swipeEnabled = gestureSettings.artworkSwipe && !showLyrics,
-                                    onSelectQueueIndex = viewModel::onSelectQueueIndex,
-                                ) { pageTrack, isActive ->
-                                    ArtworkPage(track = pageTrack)
-                                    if (isActive && animatedCoversEnabled && pageTrack.id == track?.id) {
-                                        val holder = syncedAnimatedHolder?.takeIf { activeAnimatedUri != null }
-                                        if (holder != null && canPlayAnimatedArtwork) {
-                                            SyncedAnimatedArtworkView(
-                                                holder = holder,
-                                                modifier = Modifier.fillMaxSize(),
+                                if (compactHeader) {
+                                    CompactNowPlaying(
+                                        title = track?.title ?: "Nothing playing",
+                                        artist = track?.artist.orEmpty(),
+                                        font = songFont,
+                                        quality = compactQualityLine(state),
+                                        qualityColor = statsColor,
+                                        thumbUrl = thumbUrl,
+                                        onClick = { settleLyrics(false) },
+                                        modifier =
+                                            Modifier.graphicsLayer {
+                                                alpha =
+                                                    ((lyricsProgress - COMPACT_AT) / (1f - COMPACT_AT))
+                                                        .coerceIn(0f, 1f)
+                                            },
+                                    )
+                                } else {
+                                    Column(
+                                        modifier =
+                                            Modifier.fillMaxWidth().graphicsLayer {
+                                                alpha = (1f - lyricsProgress / COMPACT_AT).coerceIn(0f, 1f)
+                                            },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            text = track?.title ?: "Nothing playing",
+                                            style =
+                                                nowPlayingTitleStyle(
+                                                    songChoice,
+                                                    songFont,
+                                                    songScale * layout.titleScaleFactor,
+                                                ),
+                                            color = CliBeatsTextPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                        if (!track?.artist.isNullOrBlank()) {
+                                            Text(
+                                                text = track!!.artist,
+                                                style = nowPlayingArtistStyle(songChoice, songFont, songScale),
+                                                color = CliBeatsTextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
-                                        } else if (activeMotionUrl != null && lyricsProgress < 1f) {
-                                            OnlineAnimatedArtwork(
-                                                url = activeMotionUrl,
-                                                playing = state.isPlaying,
-                                                mirrorFrames = animatedBackground,
-                                                onFrameMirrored = { mirroredMotionFrame.value = it },
-                                                modifier = Modifier.fillMaxSize(),
+                                        }
+                                        qualityPill(state)?.let { pill ->
+                                            Spacer(Modifier.height(layout.qualityPillTopGap))
+                                            Text(
+                                                text = pill,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = statsColor,
+                                                maxLines = 1,
+                                                modifier =
+                                                    Modifier
+                                                        .clip(RoundedCornerShape(50))
+                                                        .border(
+                                                            1.dp,
+                                                            statsColor.copy(alpha = 0.5f),
+                                                            RoundedCornerShape(50),
+                                                        )
+                                                        .clickable(onClickLabel = "Show file info") {
+                                                            showFileInfo = true
+                                                        }
+                                                        .padding(horizontal = 10.dp, vertical = 3.dp),
                                             )
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    // With lyrics open, every gap below the lyrics tightens (follows the swipe).
-                    val lyricsT = lyricsProgress.coerceIn(0f, 1f)
-                    Spacer(Modifier.height(lerpDp(layout.afterArtworkGap, 8.dp, lyricsT)))
-
-                    // ── Where it's playing from, then title / artist / quality (a small row while lyrics are open) ──
-                    Box(modifier = Modifier.fillMaxWidth().animateContentSize().then(swipe)) {
-                        if (compactHeader) {
-                            CompactNowPlaying(
-                                title = track?.title ?: "Nothing playing",
-                                artist = track?.artist.orEmpty(),
-                                font = songFont,
-                                quality = compactQualityLine(state),
-                                qualityColor = statsColor,
-                                thumbUrl = thumbUrl,
-                                onClick = { settleLyrics(false) },
-                                modifier =
-                                    Modifier.graphicsLayer {
-                                        alpha = ((lyricsProgress - COMPACT_AT) / (1f - COMPACT_AT)).coerceIn(0f, 1f)
-                                    },
+                        },
+                    ) { measurables, constraints ->
+                        val infoPlaceable =
+                            measurables.first { it.layoutId == SLOT_INFO }.measure(
+                                constraints.copy(minWidth = constraints.maxWidth, minHeight = 0),
                             )
-                        } else {
-                            Column(
-                                modifier =
-                                    Modifier.fillMaxWidth().graphicsLayer {
-                                        alpha = (1f - lyricsProgress / COMPACT_AT).coerceIn(0f, 1f)
-                                    },
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    text = track?.title ?: "Nothing playing",
-                                    style =
-                                        nowPlayingTitleStyle(
-                                            songChoice,
-                                            songFont,
-                                            songScale * layout.titleScaleFactor,
-                                        ),
-                                    color = CliBeatsTextPrimary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                )
-                                if (!track?.artist.isNullOrBlank()) {
-                                    Text(
-                                        text = track!!.artist,
-                                        style = nowPlayingArtistStyle(songChoice, songFont, songScale),
-                                        color = CliBeatsTextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                qualityPill(state)?.let { pill ->
-                                    Spacer(Modifier.height(layout.qualityPillTopGap))
-                                    Text(
-                                        text = pill,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = statsColor,
-                                        maxLines = 1,
-                                        modifier =
-                                            Modifier
-                                                .clip(RoundedCornerShape(50))
-                                                .border(1.dp, statsColor.copy(alpha = 0.5f), RoundedCornerShape(50))
-                                                .clickable(onClickLabel = "Show file info") { showFileInfo = true }
-                                                .padding(horizontal = 10.dp, vertical = 3.dp),
-                                    )
-                                }
-                            }
+                        val placement =
+                            computeNowPlayingMiddlePlacement(
+                                containerWidthPx = constraints.maxWidth,
+                                containerHeightPx = constraints.maxHeight,
+                                infoHeightPx = infoPlaceable.height,
+                                artworkLimitPx = layout.artworkLimit.roundToPx(),
+                                minInfoGapPx = layout.afterArtworkGap.roundToPx(),
+                                maxInfoGapPx = layout.maxInfoGap.roundToPx(),
+                                lyricsProgress = lyricsT,
+                                lyricsTopGapPx = 8.dp.roundToPx(),
+                                lyricsBottomGapPx = 6.dp.roundToPx(),
+                            )
+                        val lyricsPlaceable =
+                            measurables.firstOrNull { it.layoutId == SLOT_LYRICS }?.measure(
+                                Constraints.fixed(constraints.maxWidth, placement.lyricsHeightPx),
+                            )
+                        val artworkPlaceable =
+                            measurables.firstOrNull { it.layoutId == SLOT_ARTWORK }?.measure(
+                                Constraints.fixed(placement.artSidePx, placement.artSidePx),
+                            )
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            lyricsPlaceable?.placeRelative(0, 0)
+                            artworkPlaceable?.placeRelative(
+                                x = (constraints.maxWidth - placement.artSidePx) / 2,
+                                y = placement.artTopPx,
+                            )
+                            infoPlaceable.placeRelative(0, placement.infoTopPx)
                         }
                     }
-
-                    Spacer(Modifier.height(lerpDp(layout.afterInfoGap, 6.dp, lyricsT)))
 
                     // ── Waveform seek: scrub without interrupting playback, snaps back to "now"; controls on top ──
                     WaveformScrubber(
@@ -1255,3 +1300,6 @@ private val LIGHT_WASH = Triple(0.62f, 0.74f, 0.92f)
 
 private const val LABEL_MIN_SOFTEN = 0.3f
 private const val LABEL_SOFTEN_STEP = 0.05f
+private const val SLOT_LYRICS = "lyrics"
+private const val SLOT_ARTWORK = "artwork"
+private const val SLOT_INFO = "info"

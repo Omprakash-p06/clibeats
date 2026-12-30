@@ -23,6 +23,7 @@ internal data class DailyCollection(
     val tracks: List<Track?>,
     val chart: SpotifyPlaylist? = null,
     val completed: Boolean = false,
+    val schemaVersion: Int = 1,
 )
 
 internal class DailyCollections(
@@ -51,12 +52,24 @@ internal class DailyCollections(
         access("page:$key") { entry ->
             if (!forceRefresh) {
                 val saved = entry.read()
-                if (saved != null && saved.tracks.any { it != null }) {
+                if (saved != null &&
+                    saved.schemaVersion == CURRENT_SCHEMA_VERSION &&
+                    saved.tracks.any { it != null }
+                ) {
                     return@access saved.title to saved.tracks.filterNotNull()
                 }
             }
             fetch()?.also { (title, tracks) ->
-                if (tracks.isNotEmpty()) entry.save(DailyCollection(title, tracks, completed = true))
+                if (tracks.isNotEmpty()) {
+                    entry.save(
+                        DailyCollection(
+                            title = title,
+                            tracks = tracks,
+                            completed = true,
+                            schemaVersion = CURRENT_SCHEMA_VERSION,
+                        ),
+                    )
+                }
             }
         }
 
@@ -100,5 +113,6 @@ internal class DailyCollections(
 
     private companion object {
         const val LOCK_COUNT = 64
+        const val CURRENT_SCHEMA_VERSION = 2
     }
 }

@@ -168,6 +168,7 @@ fun SearchScreen(
             keyboardActions =
                 KeyboardActions(
                     onSearch = {
+                        viewModel.submitSearch()
                         keyboard?.hide()
                         focusManager.clearFocus()
                     },

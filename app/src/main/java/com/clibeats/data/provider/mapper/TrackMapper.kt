@@ -276,36 +276,98 @@ fun VideoDetails.toTrack(): Track? {
 
 /**
  * Songs of a playlist or album page, in order; items without a video id are skipped.
- * When a `musicPlaylistShelfRenderer` is present, extracts ONLY that playlist shelf so trailing
- * "Suggestions" / "Related" shelves on personal playlists are never mixed into the track list.
+ * When a `musicPlaylistShelfRenderer` is present, extracts ONLY direct items of that playlist shelf
+ * so trailing "Suggestions" / "Related" shelves on personal playlists are never mixed into the track list.
  */
-fun BrowseResponse.playlistTracks(): List<Track> {
+fun BrowseResponse.playlistTracks(): List<Track> = playlistEntries().map { it.second }.distinctBy { it.id }
+
+/**
+ * Playlist/album entries paired with their unique row key (`playlistSetVideoId` when present, otherwise
+ * `videoId`), so legitimate duplicate songs inside a personal YouTube Music playlist are preserved while
+ * overlapping page entries remain deduplicated.
+ */
+fun BrowseResponse.playlistEntries(): List<Pair<String, Track>> {
     val root = contents ?: return emptyList()
     val playlistShelf = findAll(root, "musicPlaylistShelfRenderer").firstOrNull()
-    return (playlistShelf ?: root).playlistTracks()
+    return if (playlistShelf != null) {
+        playlistShelf.directShelfEntries("contents")
+    } else {
+        root.playlistEntries()
+    }
 }
 
-/** Continuation token scoped to the playlist shelf on page 1, or anywhere in a continuation response. */
+/**
+ * Continuation token scoped strictly to the playlist shelf on page 1, or to playlist/grid continuation
+ * actions on subsequent pages. Never falls back to page-level `sectionListRenderer` continuations, which
+ * YouTube Music uses to lazy-load trailing "Suggestions" shelves on personal playlists.
+ */
 fun BrowseResponse.playlistContinuation(): String? {
-    val playlistShelf = contents?.let { findAll(it, "musicPlaylistShelfRenderer").firstOrNull() }
-    return playlistShelf?.feedContinuation()
-        ?: onResponseReceivedActions?.feedContinuation()
-        ?: continuationContents?.feedContinuation()
-        ?: contents?.feedContinuation()
+    val root = contents
+    if (root != null) {
+        val playlistShelf = findAll(root, "musicPlaylistShelfRenderer").firstOrNull()
+        if (playlistShelf != null) return playlistShelf.directShelfContinuation("contents")
+        val grid = findAll(root, "gridRenderer").firstOrNull()
+        if (grid != null) return grid.feedContinuation()
+        return findAll(root, "musicShelfRenderer").firstOrNull()?.feedContinuation()
+    }
+    return onResponseReceivedActions
+        ?.let { findAll(it, "appendContinuationItemsAction") }
+        ?.firstNotNullOfOrNull { it.directShelfContinuation("continuationItems") }
+        ?: continuationContents?.nav("musicPlaylistShelfContinuation")?.directShelfContinuation("contents")
+        ?: continuationContents?.nav("gridContinuation")?.feedContinuation()
 }
 
-/** Songs returned by a playlist continuation response (both `onResponseReceivedActions` and `continuationContents`). */
-fun BrowseResponse.continuationTracks(): List<Track> {
-    val fromActions = onResponseReceivedActions?.playlistTracks().orEmpty()
-    val fromContinuation = continuationContents?.playlistTracks().orEmpty()
-    return (fromActions + fromContinuation).distinctBy { it.id }
+/**
+ * Songs returned by a playlist continuation response. Scoped to direct items of
+ * `appendContinuationItemsAction` and `musicPlaylistShelfContinuation` so lazy-loaded "Suggestions"
+ * shelves are never mixed into the playlist.
+ */
+fun BrowseResponse.continuationTracks(): List<Track> = continuationEntries().map { it.second }.distinctBy { it.id }
+
+/** Continuation rows paired with their unique row key (`playlistSetVideoId` or `videoId`). */
+fun BrowseResponse.continuationEntries(): List<Pair<String, Track>> {
+    val fromActions =
+        onResponseReceivedActions
+            ?.let { findAll(it, "appendContinuationItemsAction") }
+            .orEmpty()
+            .flatMap { it.directShelfEntries("continuationItems") }
+    val fromPlaylistCont =
+        continuationContents?.nav("musicPlaylistShelfContinuation")?.directShelfEntries("contents").orEmpty()
+    return (fromActions + fromPlaylistCont).distinctBy { it.first }
 }
 
 /** Songs from any playlist page or continuation [JsonElement], in order. */
-fun JsonElement.playlistTracks(): List<Track> =
+fun JsonElement.playlistTracks(): List<Track> = playlistEntries().map { it.second }.distinctBy { it.id }
+
+private fun JsonElement.playlistEntries(): List<Pair<String, Track>> =
     findAll(this, "musicResponsiveListItemRenderer")
-        .mapNotNull { it.parseTrack() }
-        .distinctBy { it.id }
+        .mapNotNull { it.parseTrackEntry() }
+        .distinctBy { it.first }
+
+private fun JsonElement.directShelfEntries(itemsKey: String): List<Pair<String, Track>> {
+    val items = nav(itemsKey)?.safeArray() ?: return playlistEntries()
+    return items
+        .mapNotNull { item -> item.nav("musicResponsiveListItemRenderer")?.parseTrackEntry() }
+        .distinctBy { it.first }
+}
+
+private fun JsonElement.directShelfContinuation(itemsKey: String): String? {
+    nav("continuations")?.feedContinuation()?.let { return it }
+    val items = nav(itemsKey)?.safeArray() ?: return feedContinuation()
+    return items.firstNotNullOfOrNull { item ->
+        item.nav("continuationItemRenderer")?.let { renderer ->
+            renderer.nav("continuationEndpoint", "continuationCommand", "token")?.safeString()
+                ?: findAll(renderer, "continuationCommand").firstNotNullOfOrNull { it.nav("token")?.safeString() }
+        }
+    }
+}
+
+private fun JsonElement.parseTrackEntry(): Pair<String, Track>? {
+    val track = parseTrack() ?: return null
+    val setVideoId = this.nav("playlistItemData", "playlistSetVideoId")?.safeString()?.takeIf { it.isNotBlank() }
+    val key = setVideoId?.let { "set:$it" } ?: "vid:${track.id}"
+    return key to track
+}
 
 /** Token for the next page of a radio (`nextRadioContinuationData`), or null on the last page. */
 fun JsonElement.radioContinuation(): String? =
@@ -323,10 +385,12 @@ fun JsonElement.toRadioTrackList(): List<Track> {
             item.nav("title", "runs")?.safeArray()?.firstOrNull()?.nav("text")?.safeString()
                 ?: item.nav("title", "simpleText")?.safeString()
                 ?: return@mapNotNull null
-        val artist =
-            item.nav("shortBylineText", "runs")?.safeArray()?.firstOrNull()?.nav("text")?.safeString()
-                ?: item.nav("longBylineText", "runs")?.safeArray()?.firstOrNull()?.nav("text")?.safeString()
-                ?: "Unknown Artist"
+        val bylineRuns =
+            item.nav("longBylineText", "runs")?.safeArray()
+                ?: item.nav("shortBylineText", "runs")?.safeArray()
+                ?: emptyList()
+        val subtitle = parseSubtitle(bylineRuns.mapNotNull { it.nav("text")?.safeString() })
+        val artist = subtitle.artist.ifBlank { "Unknown Artist" }
         val durationText =
             item.nav("lengthText", "runs")?.safeArray()?.firstOrNull()?.nav("text")?.safeString()
                 ?: item.nav("lengthText", "simpleText")?.safeString()
@@ -338,7 +402,7 @@ fun JsonElement.toRadioTrackList(): List<Track> {
             id = "$PROVIDER_ID:$videoId",
             title = title,
             artist = artist,
-            album = "",
+            album = subtitle.album,
             durationMs = parseDurationMs(durationText),
             artworkUrl = artworkUrl,
             streamUrl = null,
@@ -372,16 +436,28 @@ internal fun JsonElement.parseTrack(): Track? {
     val flexCols = this.nav("flexColumns")?.safeArray() ?: return null
 
     // Column 0: title + videoId
-    val col0 =
+    val col0Text =
         flexCols.getOrNull(0)
-            ?.nav("musicResponsiveListItemFlexColumnRenderer", "text", "runs")
-            ?.safeArray()?.getOrNull(0) ?: return null
-
-    val title = col0.nav("text")?.safeString() ?: return null
+            ?.nav("musicResponsiveListItemFlexColumnRenderer", "text") ?: return null
+    val col0Runs = col0Text.nav("runs")?.safeArray().orEmpty()
+    val title =
+        col0Runs.mapNotNull { it.nav("text")?.safeString() }.joinToString("").trim()
+            .ifBlank { col0Text.nav("simpleText")?.safeString()?.trim().orEmpty() }
+    if (title.isBlank()) return null
     val videoId =
         this.nav("playlistItemData", "videoId")?.safeString()
             ?: this.nav("navigationEndpoint", "watchEndpoint", "videoId")?.safeString()
-            ?: col0.nav("navigationEndpoint", "watchEndpoint", "videoId")?.safeString()
+            ?: col0Runs.firstNotNullOfOrNull { it.nav("navigationEndpoint", "watchEndpoint", "videoId")?.safeString() }
+            ?: this.nav(
+                "overlay",
+                "musicItemThumbnailOverlayRenderer",
+                "content",
+                "musicPlayButtonRenderer",
+                "playNavigationEndpoint",
+                "watchEndpoint",
+                "videoId",
+            )?.safeString()
+            ?: findAll(this, "watchEndpoint").firstNotNullOfOrNull { it.nav("videoId")?.safeString() }
             ?: return null
 
     // Column 1: artist • album • duration (runs array)

@@ -205,6 +205,19 @@ class SearchViewModel
             playlistEngine.clear()
         }
 
+        /** Immediately dispatches the current query without waiting for the online debounce timer. */
+        fun submitSearch() {
+            if (lastTrimmedQuery.length < SEARCH_MIN_QUERY_LENGTH) return
+            if (isLocalActive()) {
+                localEngine.search(lastTrimmedQuery)
+            } else {
+                val current = onlineEngine.state.value
+                if (current.query != lastTrimmedQuery || !current.completed) {
+                    onlineEngine.search(lastTrimmedQuery, debounceMs = 0L)
+                }
+            }
+        }
+
         /** Retries the currently active source with the current query. */
         fun retrySearch() {
             if (lastTrimmedQuery.length < SEARCH_MIN_QUERY_LENGTH) return

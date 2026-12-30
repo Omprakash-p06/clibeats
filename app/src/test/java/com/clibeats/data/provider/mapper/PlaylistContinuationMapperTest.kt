@@ -89,4 +89,151 @@ class PlaylistContinuationMapperTest {
         assertThat(page2.continuationTracks().map { it.id }).containsExactly("song_117")
         assertThat(page2.playlistContinuation()).isNull()
     }
+
+    @Test
+    fun `short playlist without shelf continuation does not follow sectionList suggestions continuation`() {
+        val page1 =
+            json.decodeFromString<BrowseResponse>(
+                """
+                {
+                  "contents": {
+                    "twoColumnBrowseResultsRenderer": {
+                      "secondaryContents": {
+                        "sectionListRenderer": {
+                          "contents": [
+                            {
+                              "musicPlaylistShelfRenderer": {
+                                "contents": [${trackRowJson("song_79", "Kannada Song", "Artist")}]
+                              }
+                            },
+                            {
+                              "continuationItemRenderer": {
+                                "continuationEndpoint": {
+                                  "continuationCommand": {"token": "SUGGESTIONS_SHELF_TOKEN"}
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+                """.trimIndent(),
+            )
+        assertThat(page1.playlistTracks().map { it.id }).containsExactly("song_79")
+        assertThat(page1.playlistContinuation()).isNull()
+    }
+
+    @Test
+    fun `parseTrack recovers videoId from play overlay when playlistItemData is absent`() {
+        val page =
+            json.decodeFromString<BrowseResponse>(
+                """
+                {
+                  "contents": {
+                    "musicPlaylistShelfRenderer": {
+                      "contents": [
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "overlay": {
+                              "musicItemThumbnailOverlayRenderer": {
+                                "content": {
+                                  "musicPlayButtonRenderer": {
+                                    "playNavigationEndpoint": {"watchEndpoint": {"videoId": "overlay_vid"}}
+                                  }
+                                }
+                              }
+                            },
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Hidden "}, {"text": "Track"}]}}},
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist"}]}}}
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+                """.trimIndent(),
+            )
+        val tracks = page.playlistTracks()
+        assertThat(tracks).hasSize(1)
+        assertThat(tracks[0].id).isEqualTo("overlay_vid")
+        assertThat(tracks[0].title).isEqualTo("Hidden Track")
+    }
+
+    @Test
+    fun `playlistEntries preserves duplicate songs with distinct playlistSetVideoId`() {
+        val page =
+            json.decodeFromString<BrowseResponse>(
+                """
+                {
+                  "contents": {
+                    "musicPlaylistShelfRenderer": {
+                      "contents": [
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "playlistItemData": {"videoId": "dup_vid", "playlistSetVideoId": "set_1"},
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Same Song"}]}}},
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist"}]}}}
+                            ]
+                          }
+                        },
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "playlistItemData": {"videoId": "dup_vid", "playlistSetVideoId": "set_2"},
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Same Song"}]}}},
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist"}]}}}
+                            ]
+                          }
+                        },
+                        {
+                          "musicResponsiveListItemRenderer": {
+                            "playlistItemData": {"videoId": "dup_vid", "playlistSetVideoId": "set_2"},
+                            "flexColumns": [
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Same Song"}]}}},
+                              {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist"}]}}}
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+                """.trimIndent(),
+            )
+        val entries = page.playlistEntries()
+        assertThat(entries.map { it.first }).containsExactly("set:set_1", "set:set_2").inOrder()
+        assertThat(entries.map { it.second.id }).containsExactly("dup_vid", "dup_vid")
+    }
+
+    @Test
+    fun `continuationEntries ignores nested suggestions shelf inside appendContinuationItemsAction`() {
+        val page2 =
+            json.decodeFromString<BrowseResponse>(
+                """
+                {
+                  "onResponseReceivedActions": [
+                    {
+                      "appendContinuationItemsAction": {
+                        "continuationItems": [
+                          ${trackRowJson("song_117", "Song 117", "Artist 117")},
+                          {
+                            "musicShelfRenderer": {
+                              "title": {"runs": [{"text": "Suggestions"}]},
+                              "contents": [${trackRowJson("suggested_85", "Suggested", "Random")}]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            )
+        assertThat(page2.continuationEntries().map { it.second.id }).containsExactly("song_117")
+    }
 }

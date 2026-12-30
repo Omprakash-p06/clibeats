@@ -3,14 +3,18 @@
 
 package com.clibeats.data.repository
 
+import com.clibeats.data.auth.YouTubeAuthStore
 import com.clibeats.data.network.NetworkMonitor
 import com.clibeats.data.preferences.AppPreferences
 import com.clibeats.domain.model.RepeatMode
 import com.clibeats.domain.model.Track
+import com.clibeats.domain.provider.ProviderId
 import com.clibeats.domain.provider.ProviderRegistry
 import com.clibeats.domain.provider.ProviderResult
 import com.clibeats.domain.radio.RadioLanguage
 import com.clibeats.domain.repository.HistoryRepository
+import com.clibeats.domain.repository.LibraryRepository
+import com.clibeats.domain.search.LocalTrackMatcher
 import com.clibeats.playback.PlayerAdapter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -22,7 +26,12 @@ import javax.inject.Singleton
 
 /**
  * Drives queue autoplay / continuous radio batching extracted from [PlaybackRepositoryImpl].
+ * When signed in with Google / YouTube Music, requests personalized audio-only Automix radio,
+ * resets anonymous sessions on auth change, boosts familiar liked/top artists softly within
+ * the active language, deduplicates across raw IDs and alternate releases, and paces artists
+ * so the same artist doesn't repeat back-to-back.
  */
+@Suppress("LongParameterList")
 @Singleton
 class RadioAutoplayCoordinator
     @Inject
@@ -31,13 +40,16 @@ class RadioAutoplayCoordinator
         private val historyRepository: HistoryRepository,
         private val providerRegistry: ProviderRegistry,
         private val networkMonitor: NetworkMonitor,
+        private val youTubeAuthStore: YouTubeAuthStore? = null,
+        private val libraryRepository: LibraryRepository? = null,
     ) {
         private class RadioSession(
             val generation: Int,
             val seedId: String,
+            val signedIn: Boolean,
             val language: String?,
             val pending: ArrayDeque<Track>,
-            val known: MutableSet<String>,
+            val knownRawIds: MutableSet<String>,
         )
 
         private var radio: RadioSession? = null
@@ -73,32 +85,38 @@ class RadioAutoplayCoordinator
             playerAdapter: PlayerAdapter,
         ) {
             val generation = playerAdapter.queueGeneration
+            val signedIn = youTubeAuthStore?.isSignedIn == true
+            val currentRawId = rawIdOf(current)
             val existing =
-                radio?.takeIf { it.generation == generation && (current.id == it.seedId || current.id in it.known) }
-            var session: RadioSession =
-                existing ?: startRadio(current, generation, inheritedLanguage = null) ?: return
-
-            val recentHistory =
-                runCatching {
-                    historyRepository.getRecentlyPlayedTracks(AUTOPLAY_HISTORY_DEDUP_LIMIT)
-                        .first()
-                        .map { it.id }
-                        .toSet()
-                }.getOrNull().orEmpty()
-            val skip = playerAdapter.queueFlow.value.map { it.id }.toMutableSet().apply { addAll(recentHistory) }
-            val batch = takeBatch(session, skip)
-            if (batch.size < RADIO_BATCH && session.pending.isEmpty()) {
-                val queue = playerAdapter.queueFlow.value
-                val seed =
-                    queue.lastOrNull { it.id in session.known && RadioLanguage.languageOf(it) == session.language }
-                        ?: queue.lastOrNull()
-                        ?: current
-                val next = startRadio(seed, generation, inheritedLanguage = session.language ?: NO_LANGUAGE)
-                if (next != null) {
-                    session = next
-                    skip.addAll(batch.map { it.id })
-                    batch += takeBatch(next, skip)
+                radio?.takeIf {
+                    it.generation == generation &&
+                        it.signedIn == signedIn &&
+                        (currentRawId == it.seedId || currentRawId in it.knownRawIds)
                 }
+            var session: RadioSession =
+                existing ?: startRadio(current, generation, signedIn, inheritedLanguage = null) ?: return
+
+            val recentTracks =
+                runCatching {
+                    historyRepository.getRecentlyPlayedTracks(AUTOPLAY_HISTORY_DEDUP_LIMIT).first()
+                }.getOrNull().orEmpty()
+            val queueTracks = playerAdapter.queueFlow.value
+            val skipRawIds = (queueTracks + recentTracks).mapTo(mutableSetOf()) { rawIdOf(it) }
+            val skipSignatures = (queueTracks + recentTracks).mapNotNullTo(mutableSetOf()) { songSignature(it) }
+            val lastArtist = primaryArtist(queueTracks.lastOrNull() ?: current)
+            val batch = takeBatch(session, skipRawIds, skipSignatures, lastArtist)
+            if (batch.size < RADIO_BATCH && session.pending.isEmpty()) {
+                session =
+                    topUpRadioBatch(
+                        current = current,
+                        queueTracks = queueTracks,
+                        session = session,
+                        generation = generation,
+                        signedIn = signedIn,
+                        batch = batch,
+                        skipRawIds = skipRawIds,
+                        skipSignatures = skipSignatures,
+                    )
             }
             radio = session
             if (batch.isEmpty()) return
@@ -111,10 +129,42 @@ class RadioAutoplayCoordinator
             }
         }
 
+        @Suppress("LongParameterList")
+        private suspend fun topUpRadioBatch(
+            current: Track,
+            queueTracks: List<Track>,
+            session: RadioSession,
+            generation: Int,
+            signedIn: Boolean,
+            batch: MutableList<Track>,
+            skipRawIds: MutableSet<String>,
+            skipSignatures: MutableSet<String>,
+        ): RadioSession {
+            val seed =
+                queueTracks.lastOrNull {
+                    rawIdOf(it) in session.knownRawIds && RadioLanguage.languageOf(it) == session.language
+                } ?: queueTracks.lastOrNull() ?: current
+            val next =
+                startRadio(
+                    seed = seed,
+                    generation = generation,
+                    signedIn = signedIn,
+                    inheritedLanguage = session.language ?: NO_LANGUAGE,
+                ) ?: return session
+            batch.forEach { added ->
+                skipRawIds += rawIdOf(added)
+                songSignature(added)?.let { skipSignatures += it }
+            }
+            val tailArtist = primaryArtist(batch.lastOrNull() ?: queueTracks.lastOrNull() ?: current)
+            batch += takeBatch(next, skipRawIds, skipSignatures, tailArtist)
+            return next
+        }
+
         @Suppress("ReturnCount")
         private suspend fun startRadio(
             seed: Track,
             generation: Int,
+            signedIn: Boolean,
             inheritedLanguage: String?,
         ): RadioSession? {
             val provider: com.clibeats.domain.provider.MusicProvider? =
@@ -129,32 +179,150 @@ class RadioAutoplayCoordinator
                     NO_LANGUAGE -> null
                     else -> inheritedLanguage
                 }
-            val ordered = RadioLanguage.preferSameLanguage(language, related)
+            val languageOrdered = RadioLanguage.preferSameLanguage(language, related)
+            val curated =
+                if (signedIn) {
+                    val tasteArtists = loadTasteArtists()
+                    applyTasteBoost(languageOrdered, language, tasteArtists)
+                } else {
+                    languageOrdered
+                }
+            val seedRawId = rawIdOf(seed)
             return RadioSession(
                 generation = generation,
-                seedId = seed.id,
+                seedId = seedRawId,
+                signedIn = signedIn,
                 language = language,
-                pending = ArrayDeque(ordered),
-                known = ordered.mapTo(mutableSetOf()) { it.id }.apply { add(seed.id) },
+                pending = ArrayDeque(curated),
+                knownRawIds = curated.mapTo(mutableSetOf()) { rawIdOf(it) }.apply { add(seedRawId) },
             )
+        }
+
+        private suspend fun loadTasteArtists(): Set<String> {
+            val liked = runCatching { libraryRepository?.getLikedSongs()?.first().orEmpty() }.getOrDefault(emptyList())
+            val top =
+                runCatching { historyRepository.getMostPlayedTracks(TASTE_PROFILE_LIMIT).first() }
+                    .getOrDefault(emptyList())
+            return (liked + top).mapNotNullTo(mutableSetOf()) { track ->
+                primaryArtist(track).takeIf { it.isNotEmpty() }
+            }
         }
 
         private fun takeBatch(
             session: RadioSession,
-            skip: Set<String>,
+            skipRawIds: MutableSet<String>,
+            skipSignatures: MutableSet<String>,
+            previousArtist: String,
         ): MutableList<Track> {
-            val batch = mutableListOf<Track>()
-            while (batch.size < RADIO_BATCH && session.pending.isNotEmpty()) {
+            val candidates = mutableListOf<Track>()
+            val scanLimit = RADIO_BATCH * CANDIDATE_WINDOW_MULTIPLIER
+            while (candidates.size < scanLimit && session.pending.isNotEmpty()) {
                 val next = session.pending.removeFirst()
-                if (next.id !in skip && batch.none { it.id == next.id }) batch += next
+                val rawId = rawIdOf(next)
+                val sig = songSignature(next)
+                val duplicate = rawId in skipRawIds || (sig != null && sig in skipSignatures)
+                if (!duplicate) {
+                    skipRawIds += rawId
+                    if (sig != null) skipSignatures += sig
+                    candidates += next
+                }
             }
-            return batch
+            if (candidates.isEmpty()) return mutableListOf()
+            val paced = paceByArtist(candidates, previousArtist)
+            val picked = paced.take(RADIO_BATCH).toMutableList()
+            val overflow = paced.drop(RADIO_BATCH)
+            for (i in overflow.indices.reversed()) {
+                val item = overflow[i]
+                skipRawIds.remove(rawIdOf(item))
+                songSignature(item)?.let { skipSignatures.remove(it) }
+                session.pending.addFirst(item)
+            }
+            return picked
         }
 
         companion object {
             private const val AUTOPLAY_HISTORY_DEDUP_LIMIT = 25
+            private const val TASTE_PROFILE_LIMIT = 30
             private const val RADIO_BATCH = 15
             private const val RADIO_FETCH_LIMIT = 80
+            private const val CANDIDATE_WINDOW_MULTIPLIER = 2
+            private const val TASTE_BOOST_SLOTS = 4
+            private const val TOP_PRESERVE_COUNT = 2
             private const val NO_LANGUAGE = ""
+
+            internal fun rawIdOf(track: Track): String = ProviderId.rawSourceId(track.providerId, track.id)
+
+            internal fun primaryArtist(track: Track): String =
+                LocalTrackMatcher.normalize(
+                    track.artist
+                        .substringBefore(",")
+                        .substringBefore("&")
+                        .substringBefore(" feat.")
+                        .substringBefore(" ft."),
+                )
+
+            internal fun songSignature(track: Track): String? {
+                val title = LocalTrackMatcher.normalize(track.title)
+                val artist = primaryArtist(track)
+                return if (title.isNotEmpty() && artist.isNotEmpty()) "$title::$artist" else null
+            }
+
+            /**
+             * Softly promotes tracks from the signed-in user's liked/most-played artists within the same
+             * language group while keeping YouTube Music's top 2 immediate matches pinned at the front.
+             */
+            internal fun applyTasteBoost(
+                tracks: List<Track>,
+                radioLanguage: String?,
+                tasteArtists: Set<String>,
+            ): List<Track> {
+                if (tasteArtists.isEmpty() || tracks.size <= TOP_PRESERVE_COUNT) return tracks
+                return tracks
+                    .withIndex()
+                    .sortedWith(
+                        compareBy<IndexedValue<Track>> { (_, track) ->
+                            when {
+                                radioLanguage == null -> 0
+                                RadioLanguage.languageOf(track) == radioLanguage -> 0
+                                RadioLanguage.languageOf(track) == null -> 1
+                                else -> 2
+                            }
+                        }.thenBy { (index, track) ->
+                            if (index < TOP_PRESERVE_COUNT) {
+                                index
+                            } else if (primaryArtist(track) in tasteArtists) {
+                                (index - TASTE_BOOST_SLOTS).coerceAtLeast(TOP_PRESERVE_COUNT)
+                            } else {
+                                index
+                            }
+                        }.thenBy { (_, track) ->
+                            if (primaryArtist(track) in tasteArtists) 0 else 1
+                        }.thenBy { it.index },
+                    )
+                    .map { it.value }
+            }
+
+            /** Reorders [candidates] slightly so the same primary artist does not play back-to-back. */
+            internal fun paceByArtist(
+                candidates: List<Track>,
+                initialArtist: String,
+            ): List<Track> {
+                if (candidates.size <= 1) return candidates
+                val pool = candidates.toMutableList()
+                val out = mutableListOf<Track>()
+                var lastArtist = initialArtist
+                while (pool.isNotEmpty()) {
+                    val idx =
+                        if (lastArtist.isNotEmpty()) {
+                            pool.indexOfFirst { primaryArtist(it) != lastArtist }.takeIf { it >= 0 } ?: 0
+                        } else {
+                            0
+                        }
+                    val chosen = pool.removeAt(idx)
+                    out += chosen
+                    lastArtist = primaryArtist(chosen)
+                }
+                return out
+            }
         }
     }

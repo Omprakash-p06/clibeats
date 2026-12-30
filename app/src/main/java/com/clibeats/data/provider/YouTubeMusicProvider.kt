@@ -27,12 +27,13 @@ import com.clibeats.data.provider.mapper.AlbumHit
 import com.clibeats.data.provider.mapper.accountProfile
 import com.clibeats.data.provider.mapper.artistSongsPlaylistId
 import com.clibeats.data.provider.mapper.chartPlaylistBrowseId
-import com.clibeats.data.provider.mapper.continuationTracks
+import com.clibeats.data.provider.mapper.continuationEntries
 import com.clibeats.data.provider.mapper.libraryPlaylists
 import com.clibeats.data.provider.mapper.pageArtist
 import com.clibeats.data.provider.mapper.pageCover
 import com.clibeats.data.provider.mapper.pageTitle
 import com.clibeats.data.provider.mapper.playlistContinuation
+import com.clibeats.data.provider.mapper.playlistEntries
 import com.clibeats.data.provider.mapper.playlistTracks
 import com.clibeats.data.provider.mapper.radioContinuation
 import com.clibeats.data.provider.mapper.toAlbumHits
@@ -240,9 +241,9 @@ class YouTubeMusicProvider
                 val title = response.pageTitle().orEmpty()
                 val artist = response.pageArtist().orEmpty()
                 val cover = response.pageCover()
-                val visitor = response.responseContext?.visitorData
+                var visitor = response.responseContext?.visitorData
                 val collected = LinkedHashMap<String, Track>()
-                response.playlistTracks().forEach { collected.putIfAbsent(it.id, it) }
+                response.playlistEntries().forEach { (key, track) -> collected.putIfAbsent(key, track) }
                 var token = response.playlistContinuation()
                 val seenTokens = HashSet<String>()
                 repeat(MAX_PLAYLIST_CONTINUATIONS) {
@@ -252,7 +253,8 @@ class YouTubeMusicProvider
                         token = null
                         return@repeat
                     }
-                    next.continuationTracks().forEach { collected.putIfAbsent(it.id, it) }
+                    next.responseContext?.visitorData?.takeIf { it.isNotBlank() }?.let { visitor = it }
+                    next.continuationEntries().forEach { (key, track) -> collected.putIfAbsent(key, track) }
                     token = next.playlistContinuation()
                 }
                 title to
@@ -273,14 +275,14 @@ class YouTubeMusicProvider
                 runCatchingCancellable {
                     browse(BrowseRequest.continuation(visitor, token))
                 }.getOrNull()
-            if (bodyResponse != null && bodyResponse.continuationTracks().isNotEmpty()) {
+            if (bodyResponse != null && bodyResponse.continuationEntries().isNotEmpty()) {
                 return bodyResponse
             }
             val queryResponse =
                 runCatchingCancellable {
                     browseContinuation(token, visitor)
                 }.getOrNull()
-            return if (queryResponse != null && queryResponse.continuationTracks().isNotEmpty()) {
+            return if (queryResponse != null && queryResponse.continuationEntries().isNotEmpty()) {
                 queryResponse
             } else {
                 bodyResponse ?: queryResponse
@@ -311,14 +313,9 @@ class YouTubeMusicProvider
                         newPipeExtractorResolver.searchMusic(query, limit, songsOnly = songsOnly)
                     }.getOrNull()
                 if (!cooledFallback.isNullOrEmpty()) {
-                    val ranked =
-                        if (fallbackToUnfiltered && cooledFallback.size > 1) {
-                            OnlineSearchRanker.rank(query, cooledFallback).take(limit)
-                        } else {
-                            cooledFallback.take(limit)
-                        }
-                    putSearchCache(cacheKey, ranked)
-                    return ProviderResult.Success(ranked)
+                    val resultTracks = cooledFallback.take(limit)
+                    putSearchCache(cacheKey, resultTracks)
+                    return ProviderResult.Success(resultTracks)
                 }
             }
 
@@ -332,33 +329,19 @@ class YouTubeMusicProvider
                             clientVersion = cver,
                         )
                     }
+                // Preserve YouTube Music's exact native relevance order (like v2.13.0) so official
+                // releases rank #1; only fall back to unfiltered search when Songs returns empty.
                 var tracks = response.toTrackList()
-                // If filtered "Songs" search missed an exact/strong title match (common for regional/movie
-                // tracks uploaded as official lyrical/music videos or surfaced in YouTube Music's Top result),
-                // merge unfiltered search (Top result + Songs + Videos) so the real song ranks #1.
-                val hasRealContents =
-                    (response.contents as? kotlinx.serialization.json.JsonObject)?.isNotEmpty() == true
-                val needUnfilteredBoost =
-                    songsOnly &&
-                        fallbackToUnfiltered &&
-                        hasRealContents &&
-                        (
-                            tracks.isEmpty() ||
-                                !OnlineSearchRanker.hasExactTitleMatch(query, tracks.take(TOP_MATCH_CHECK_COUNT))
-                        )
-                if (needUnfilteredBoost) {
-                    val unfiltered =
+                val canFallbackUnfiltered =
+                    songsOnly && fallbackToUnfiltered && tracks.isEmpty() &&
+                        (response.contents as? kotlinx.serialization.json.JsonObject)?.isNotEmpty() == true
+                if (canFallbackUnfiltered) {
+                    tracks =
                         runCatchingCancellable {
                             executeInnerTubeSearch("$traceId-all") { visitor, cver ->
                                 SearchRequest.forUnfiltered(query, visitorData = visitor, clientVersion = cver)
                             }.toTrackList()
                         }.getOrNull().orEmpty()
-                    if (unfiltered.isNotEmpty()) {
-                        tracks = (tracks + unfiltered).distinctBy { it.id }
-                    }
-                }
-                if (fallbackToUnfiltered && tracks.size > 1) {
-                    tracks = OnlineSearchRanker.rank(query, tracks)
                 }
                 tracks = tracks.take(limit)
                 if (tracks.isNotEmpty()) putSearchCache(cacheKey, tracks)
@@ -378,23 +361,18 @@ class YouTubeMusicProvider
                             newPipeExtractorResolver.searchMusic(query, limit, songsOnly = songsOnly)
                         }.getOrNull()
                     if (!fallbackTracks.isNullOrEmpty()) {
-                        val ranked =
-                            if (fallbackToUnfiltered && fallbackTracks.size > 1) {
-                                OnlineSearchRanker.rank(query, fallbackTracks).take(limit)
-                            } else {
-                                fallbackTracks.take(limit)
-                            }
-                        putSearchCache(cacheKey, ranked)
+                        val resultTracks = fallbackTracks.take(limit)
+                        putSearchCache(cacheKey, resultTracks)
                         val durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
-                        val detail = "trace=$traceId http=$code count=${ranked.size}"
+                        val detail = "trace=$traceId http=$code count=${resultTracks.size}"
                         DiagnosticLogger.logRecovery("SEARCH_NEWPIPE_FALLBACK", detail)
                         DiagnosticLogger.logSearchResponse(
                             traceId = traceId,
-                            count = ranked.size,
+                            count = resultTracks.size,
                             durationMs = durationMs,
                             httpCode = 200,
                         )
-                        return ProviderResult.Success(ranked)
+                        return ProviderResult.Success(resultTracks)
                     }
                 }
                 val durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
@@ -487,22 +465,25 @@ class YouTubeMusicProvider
                         ?: return@run api.search(
                             buildRequest(null, InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION),
                         )
-                val dataSyncId = manager.currentDataSyncId()
                 val session = manager.searchSession()
                 try {
                     api.search(
-                        buildRequest(session.visitor, manager.currentClientVersion()).withAccount(dataSyncId),
+                        buildRequest(session.visitor, manager.currentClientVersion()),
                     ).also {
                         manager.accept(session, it.responseContext?.visitorData)
                     }
                 } catch (http: HttpException) {
-                    if (http.code() != HTTP_FORBIDDEN && http.code() != HTTP_BAD_REQUEST) throw http
+                    val code = http.code()
+                    if (!isAuthOrRejectCode(code)) throw http
+                    // If signed-in search was rejected (e.g. expired cookie or account scope), retry
+                    // cleanly as anonymous WEB_REMIX so YouTube Music's official Songs search still works.
+                    tryAnonymousSearch(traceId, code, buildRequest)?.let { return@run it }
                     val fresh = manager.searchSession(rejected = session)
                     val detail = "visitor=${fresh.visitor != null} generation=${fresh.generation}"
-                    DiagnosticLogger.logRecovery("SEARCH_HTTP_${http.code()}", "trace=$traceId $detail")
+                    DiagnosticLogger.logRecovery("SEARCH_HTTP_$code", "trace=$traceId $detail")
                     try {
                         api.search(
-                            buildRequest(fresh.visitor, manager.currentClientVersion()).withAccount(dataSyncId),
+                            buildRequest(fresh.visitor, manager.currentClientVersion()),
                         ).also {
                             manager.accept(fresh, it.responseContext?.visitorData)
                         }
@@ -512,6 +493,26 @@ class YouTubeMusicProvider
                     }
                 }
             }
+
+        private suspend fun tryAnonymousSearch(
+            traceId: String,
+            httpCode: Int,
+            buildRequest: (visitorData: String?, clientVersion: String) -> SearchRequest,
+        ): SearchResponse? {
+            if (!isSignedIn) return null
+            val anon =
+                runCatchingCancellable {
+                    api.searchAnonymous(
+                        buildRequest(null, InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION),
+                    )
+                }.getOrNull()
+            if (anon != null) DiagnosticLogger.logRecovery("SEARCH_ANON_RETRY", "trace=$traceId http=$httpCode")
+            return anon
+        }
+
+        private fun isAuthOrRejectCode(code: Int): Boolean {
+            return code == HTTP_FORBIDDEN || code == HTTP_BAD_REQUEST || code == HTTP_UNAUTHORIZED
+        }
 
         internal suspend fun browse(request: BrowseRequest): BrowseResponse =
             executeInnerTubeBrowse { visitor, cver ->
@@ -1031,7 +1032,7 @@ class YouTubeMusicProvider
             val rawId = ProviderId.rawSourceId(providerId, trackId)
             return runCatchingCancellable {
                 val tracks = LinkedHashMap<String, Track>()
-                var json = executeInnerTubeNext(NextRequest.radio(rawId))
+                var json = executeInnerTubeNext(NextRequest.radio(rawId, personalized = isSignedIn))
                 var pages = 1
                 while (true) {
                     json.toRadioTrackList()
@@ -1056,41 +1057,35 @@ class YouTubeMusicProvider
         private suspend fun executeInnerTubeNext(request: NextRequest): kotlinx.serialization.json.JsonElement {
             val manager = sessionManager ?: return api.next(request)
             val session = manager.searchSession()
-            val dataSyncId = manager.currentDataSyncId()
-            val withSession =
-                request.copy(
-                    context =
-                        request.context.copy(
-                            client =
-                                request.context.client.copy(
-                                    clientVersion = manager.currentClientVersion(),
-                                    visitorData = session.visitor ?: request.context.client.visitorData,
-                                ),
-                            user =
-                                (request.context.user ?: com.clibeats.data.provider.dto.InnerTubeUser())
-                                    .copy(onBehalfOfUser = dataSyncId),
-                        ),
-                )
+            // Only forward delegated Brand Account pageId as onBehalfOfUser; personal accounts
+            // authenticate cleanly via Cookie + SAPISIDHASH in InnerTubeHeaderInterceptor.
+            val pageId = manager.currentPageId()
+            val withSession = request.withNextSession(manager.currentClientVersion(), session.visitor, pageId)
             return try {
                 api.next(withSession)
             } catch (http: HttpException) {
-                if (http.code() != HTTP_FORBIDDEN && http.code() != HTTP_BAD_REQUEST) throw http
+                if (!isAuthOrRejectCode(http.code())) throw http
+                if (isSignedIn) {
+                    val anon =
+                        runCatchingCancellable {
+                            api.nextAnonymous(
+                                request.withNextSession(
+                                    InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION,
+                                    visitorData = null,
+                                    onBehalfOfUser = null,
+                                ),
+                            )
+                        }.getOrNull()
+                    if (anon != null) return anon
+                }
                 val fresh = manager.searchSession(rejected = session)
-                val retryReq =
-                    request.copy(
-                        context =
-                            request.context.copy(
-                                client =
-                                    request.context.client.copy(
-                                        clientVersion = manager.currentClientVersion(),
-                                        visitorData = fresh.visitor,
-                                    ),
-                                user =
-                                    (request.context.user ?: com.clibeats.data.provider.dto.InnerTubeUser())
-                                        .copy(onBehalfOfUser = manager.currentDataSyncId()),
-                            ),
+                val retryRequest =
+                    request.withNextSession(
+                        clientVersion = manager.currentClientVersion(),
+                        visitorData = fresh.visitor,
+                        onBehalfOfUser = manager.currentPageId(),
                     )
-                api.next(retryReq)
+                api.next(retryRequest)
             }
         }
 
@@ -1278,19 +1273,28 @@ class YouTubeMusicProvider
 private fun SearchRequest.withVersion(clientVersion: String): SearchRequest =
     copy(context = context.copy(client = context.client.copy(clientVersion = clientVersion)))
 
-private fun SearchRequest.withAccount(onBehalfOfUser: String?): SearchRequest =
-    if (onBehalfOfUser.isNullOrBlank()) {
-        this
-    } else {
-        copy(
-            context =
-                context.copy(
-                    user =
+private fun NextRequest.withNextSession(
+    clientVersion: String,
+    visitorData: String?,
+    onBehalfOfUser: String?,
+): NextRequest =
+    copy(
+        context =
+            context.copy(
+                client =
+                    context.client.copy(
+                        clientVersion = clientVersion,
+                        visitorData = visitorData ?: context.client.visitorData,
+                    ),
+                user =
+                    if (!onBehalfOfUser.isNullOrBlank()) {
                         (context.user ?: com.clibeats.data.provider.dto.InnerTubeUser())
-                            .copy(onBehalfOfUser = onBehalfOfUser),
-                ),
-        )
-    }
+                            .copy(onBehalfOfUser = onBehalfOfUser)
+                    } else {
+                        context.user
+                    },
+            ),
+    )
 
 private fun BrowseRequest.withSession(
     visitorData: String?,
@@ -1367,6 +1371,7 @@ private fun classifySearchError(error: Throwable): String =
     }
 
 private const val HTTP_BAD_REQUEST = 400
+private const val HTTP_UNAUTHORIZED = 401
 private const val HTTP_FORBIDDEN = 403
 private const val HTTP_TOO_MANY_REQUESTS = 429
 private const val HTTP_SERVER_ERROR_MIN = 500
@@ -1386,7 +1391,6 @@ private const val SEARCH_CACHE_MAX_ENTRIES = 32
 private const val SEARCH_RATE_LIMIT_COOLDOWN_MS = 90_000L
 private const val LIKED_PLAYLISTS_BROWSE_ID = "FEmusic_liked_playlists"
 private const val MAX_LIBRARY_PLAYLIST_PAGES = 2
-private const val MAX_PLAYLIST_CONTINUATIONS = 15
-private const val TOP_MATCH_CHECK_COUNT = 5
+private const val MAX_PLAYLIST_CONTINUATIONS = 25
 private const val PREMIUM_AUDIO_THRESHOLD_BPS = 192_000
 private const val NON_PREMIUM_PROBE_LIMIT = 2

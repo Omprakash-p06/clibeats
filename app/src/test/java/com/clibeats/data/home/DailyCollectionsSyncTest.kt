@@ -69,4 +69,27 @@ class DailyCollectionsSyncTest {
             assertThat(afterInvalidate?.second?.map { it.id }).containsExactly("v1", "v2", "v3", "v4").inOrder()
             assertThat(fetchCount).isEqualTo(3)
         }
+
+    @Test
+    fun `stale schemaVersion daily cache is automatically refreshed on first open`() =
+        runTest {
+            val today = LocalDate.of(2026, 12, 30)
+            val cache = DailyCollections(tempFolder.newFolder("daily_schema"), today = { today })
+            cache.access("page:VL_KANNADA") { entry ->
+                entry.save(
+                    DailyCollection(
+                        title = "Kannada",
+                        tracks = listOf(track("old_1"), track("old_2")),
+                        completed = true,
+                        schemaVersion = 1,
+                    ),
+                )
+            }
+
+            val refreshed =
+                cache.page("VL_KANNADA", forceRefresh = false) {
+                    "Kannada" to listOf(track("real_1"))
+                }
+            assertThat(refreshed?.second?.map { it.id }).containsExactly("real_1")
+        }
 }

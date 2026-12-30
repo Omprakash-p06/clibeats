@@ -57,6 +57,8 @@ class InnerTubeSessionManager internal constructor(
 
     fun currentDataSyncId(): String? = authStore?.currentSession()?.dataSyncId
 
+    fun currentPageId(): String? = authStore?.currentSession()?.pageId
+
     private var generation = 0L
 
     @Volatile private var nextBootstrapMs = 0L

@@ -202,7 +202,8 @@ fun PlaylistDetailView(
 
     // A tap plays the whole (sorted) list from that song, also when the search narrowed what's shown.
     fun play(track: Track) {
-        val at = ordered.indexOfFirst { it.id == track.id }
+        val exact = ordered.indexOfFirst { it === track }
+        val at = if (exact >= 0) exact else ordered.indexOfFirst { it.id == track.id }
         if (at >= 0) onTrackClick(ordered, at)
     }
 
@@ -410,24 +411,35 @@ fun PlaylistDetailView(
     }
 }
 
-/** Songs whose title, artist or album contains every word of [query] (case and accents ignored). */
+/**
+ * Songs whose title, artist or album matches [query] (case, accents, hyphens, apostrophes,
+ * and compact forms like "NodKrai" -> "Nod-Krai" handled consistently with local search).
+ */
 internal fun filterSongs(
     tracks: List<Track>,
     query: String,
 ): List<Track> {
-    val words = fold(query).split(' ').filter { it.isNotBlank() }
-    if (words.isEmpty()) return tracks
+    val needle = com.clibeats.domain.search.LocalTrackMatcher.normalize(query)
+    if (needle.isEmpty()) return tracks
+    val compactNeedle = com.clibeats.domain.search.LocalTrackMatcher.compact(needle)
+    val words = needle.split(' ').filter { it.isNotEmpty() }
     return tracks.filter { track ->
-        val haystack = fold("${track.title} ${track.artist} ${track.album}")
-        words.all { it in haystack }
+        val normTitle = com.clibeats.domain.search.LocalTrackMatcher.normalize(track.title)
+        val normArtist = com.clibeats.domain.search.LocalTrackMatcher.normalize(track.artist)
+        val normAlbum = com.clibeats.domain.search.LocalTrackMatcher.normalize(track.album)
+        val haystack = "$normTitle $normArtist $normAlbum"
+        if (words.all { it in haystack }) return@filter true
+        if (compactNeedle.length >= 2) {
+            val compactHaystack =
+                com.clibeats.domain.search.LocalTrackMatcher.compact(normTitle) +
+                    com.clibeats.domain.search.LocalTrackMatcher.compact(normArtist) +
+                    com.clibeats.domain.search.LocalTrackMatcher.compact(normAlbum)
+            compactNeedle in compactHaystack
+        } else {
+            false
+        }
     }
 }
-
-private fun fold(text: String): String =
-    java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
-        .replace(COMBINING_MARKS, "")
-
-private val COMBINING_MARKS = Regex("\\p{Mn}+")
 
 @Composable
 private fun PlaylistSearchField(

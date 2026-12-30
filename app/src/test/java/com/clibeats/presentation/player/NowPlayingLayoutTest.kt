@@ -49,4 +49,52 @@ class NowPlayingLayoutTest {
         assertThat(estimatedArtworkWidthFill(360f, 698f, fontScale = 1.15f)).isAtLeast(0.70f)
         assertThat(nowPlayingLayout(360.dp, 640.dp).waveformFullHeight.value).isAtLeast(126f)
     }
+
+    @Test
+    fun `title artist and quality pill sit at exact midpoint between cover and waveform on all devices`() {
+        val devices =
+            listOf(
+                Triple(320, 640, 1f),
+                Triple(360, 698, 1f),
+                Triple(360, 726, 1f),
+                Triple(360, 698, 1.15f),
+                Triple(411, 852, 1f),
+                Triple(432, 920, 1f),
+                Triple(412, 1050, 1f),
+            )
+        val infoHeights = listOf(64, 92, 126)
+        for ((w, h, fontScale) in devices) {
+            val layout = nowPlayingLayout(w.dp, h.dp, fontScale)
+            val contentW = (w - layout.horizontalPadding.value * 2).toInt()
+            val fixedChrome =
+                (
+                    layout.headerVerticalPadding.value * 2 + 4f + layout.playingFromTopPadding.value + 38f * fontScale +
+                        layout.afterHeaderGap.value +
+                        layout.waveformFullHeight.value +
+                        layout.afterWaveformGap.value +
+                        layout.volumeRowHeight.value +
+                        48f + layout.bottomRowBottomPadding.value
+                ).toInt()
+            val middleHeight = (h - fixedChrome).coerceAtLeast(220)
+            for (infoH in infoHeights) {
+                val p =
+                    computeNowPlayingMiddlePlacement(
+                        containerWidthPx = contentW,
+                        containerHeightPx = middleHeight,
+                        infoHeightPx = infoH,
+                        artworkLimitPx = layout.artworkLimit.value.toInt(),
+                        minInfoGapPx = layout.afterArtworkGap.value.toInt(),
+                        maxInfoGapPx = layout.maxInfoGap.value.toInt(),
+                        lyricsProgress = 0f,
+                        lyricsTopGapPx = 8,
+                        lyricsBottomGapPx = 6,
+                    )
+                val artBottom = p.artTopPx + p.artSidePx
+                val gapAboveInfo = p.infoTopPx - artBottom
+                val gapBelowInfo = middleHeight - (p.infoTopPx + infoH)
+                assertThat(gapAboveInfo).isAtLeast(layout.afterArtworkGap.value.toInt())
+                assertThat(kotlin.math.abs(gapAboveInfo - gapBelowInfo)).isAtMost(1)
+            }
+        }
+    }
 }

@@ -51,6 +51,7 @@ fun JsonElement.feedContinuation(): String? =
         .firstNotNullOfOrNull { it.nav("continuation")?.safeString() }
         ?: findAll(this, "continuationItemRenderer").firstNotNullOfOrNull { item ->
             item.nav("continuationEndpoint", "continuationCommand", "token")?.safeString()
+                ?: findAll(item, "continuationCommand").firstNotNullOfOrNull { it.nav("token")?.safeString() }
                 ?: item.nav("continuationEndpoint", "getTranscriptEndpoint", "params")?.safeString()
         }
 
@@ -73,7 +74,12 @@ fun JsonElement.libraryPlaylists(): List<HomeItem.Collection> =
                     )?.safeString()
                 if (pageType != "MUSIC_PAGE_TYPE_PLAYLIST") return@mapNotNull null
             }
-            val normalizedId = if (browseId == "LM") "VLLM" else browseId
+            val normalizedId =
+                when {
+                    browseId == "LM" -> "VLLM"
+                    browseId.startsWith("PL") -> "VL$browseId"
+                    else -> browseId
+                }
             val artwork =
                 card.nav("thumbnailRenderer", "musicThumbnailRenderer", "thumbnail", "thumbnails")
                     ?.safeArray()

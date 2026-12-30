@@ -2,63 +2,131 @@
 
 package com.clibeats.data.provider
 
+import com.clibeats.data.auth.YouTubeAccountSession
+import com.clibeats.data.auth.YouTubeAuthStore
+import com.clibeats.data.provider.api.InnerTubeApi
+import com.clibeats.data.provider.api.InnerTubeSessionManager
 import com.clibeats.data.provider.dto.SearchResponse
 import com.clibeats.data.provider.mapper.toTrackList
-import com.clibeats.domain.model.Track
+import com.clibeats.data.provider.youtube.NewPipeExtractorResolver
+import com.clibeats.data.provider.youtube.PoTokenGenerator
+import com.clibeats.data.provider.youtube.StreamCacheManager
+import com.clibeats.domain.provider.ProviderResult
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class OnlineSearchRankerTest {
     private val json = Json { ignoreUnknownKeys = true }
 
-    private fun ytTrack(
-        id: String,
-        title: String,
-        artist: String = "Artist",
-        album: String = "",
-        isVideo: Boolean = false,
-    ) = Track(
-        id = id,
-        title = title,
-        artist = artist,
-        album = album,
-        durationMs = 240_000L,
-        artworkUrl = null,
-        streamUrl = null,
-        providerId = "youtube_music",
-        isVideo = isVideo,
-    )
-
-    @Test
-    fun `exact movie title song ranks first ahead of other movie songs and slowed noise`() {
-        val raw =
-            listOf(
-                ytTrack("s1", "Srigandada Gombe", "Rajesh Krishnan & K.S.Chitra", "Yejamana"),
-                ytTrack("s2", "Yajamana (Slowed + Reverb)", "Lofi Mix", ""),
-                ytTrack("s3", "Yajamana (From \"Yajamana\")", "V. Harikrishna & Vijay Prakash", "Yajamana"),
-                ytTrack("s4", "Namma Maneyalli", "Rajesh Krishnan", "Yejamana"),
-                ytTrack("s5", "Ondu Munjane (From \"Yajamana\")", "Sonu Nigam", "Yajamana"),
-            )
-
-        val ranked = OnlineSearchRanker.rank("Yajamana", raw)
-
-        assertThat(ranked.first().id).isEqualTo("s3")
-        assertThat(ranked.last().id).isEqualTo("s2")
+    private fun songsResponse(vararg tracks: Triple<String, String, String>): SearchResponse {
+        val rows =
+            tracks.joinToString(",") { (id, title, artist) ->
+                """
+                {
+                  "musicResponsiveListItemRenderer": {
+                    "playlistItemData": {"videoId": "$id"},
+                    "flexColumns": [
+                      {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "$title"}]}}},
+                      {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "$artist"}, {"text": " • "}, {"text": "3:22"}]}}}
+                    ]
+                  }
+                }
+                """.trimIndent()
+            }
+        val payload =
+            """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [{
+                    "tabRenderer": {
+                      "content": {
+                        "sectionListRenderer": {
+                          "contents": [{
+                            "musicShelfRenderer": {
+                              "title": {"runs": [{"text": "Songs"}]},
+                              "contents": [$rows]
+                            }
+                          }]
+                        }
+                      }
+                    }
+                  }]
+                }
+              }
+            }
+            """.trimIndent()
+        return json.decodeFromString(SearchResponse.serializer(), payload)
     }
 
     @Test
-    fun `hasStrongTitleMatch detects when filtered Songs results missed the queried song`() {
-        val unrelated =
-            listOf(
-                ytTrack("1", "Srigandada Gombe", "Rajesh Krishnan", "Yejamana"),
-                ytTrack("2", "Namma Maneyalli", "Rajesh Krishnan", "Yejamana"),
-            )
-        assertThat(OnlineSearchRanker.hasStrongTitleMatch("Yajamana", unrelated)).isFalse()
+    fun `online search preserves YouTube Music native order for Blinding Lights without extra calls`() =
+        runTest {
+            val api = mock<InnerTubeApi>()
+            val response =
+                songsResponse(
+                    Triple("J7p4bzqLvCw", "Blinding Lights", "The Weeknd"),
+                    Triple("wyl7ZI60Oyg", "blinding lights (Best Part)", "érror"),
+                    Triple("N_tKsE6SAnY", "Blinding Lights", "ordinary mondays"),
+                )
+            whenever(api.search(any())).thenReturn(response)
 
-        val withExact = unrelated + ytTrack("3", "Yajamana (From \"Yajamana\")", "Vijay Prakash")
-        assertThat(OnlineSearchRanker.hasStrongTitleMatch("Yajamana", withExact)).isTrue()
-    }
+            val provider =
+                YouTubeMusicProvider(
+                    api = api,
+                    poTokenGenerator = mock<PoTokenGenerator>(),
+                    streamCacheManager = StreamCacheManager(),
+                    newPipeExtractorResolver = mock<NewPipeExtractorResolver>(),
+                )
+
+            val result = provider.search("Blinding Lights") as ProviderResult.Success
+            assertThat(result.data.map { it.id })
+                .containsExactly("J7p4bzqLvCw", "wyl7ZI60Oyg", "N_tKsE6SAnY")
+                .inOrder()
+            assertThat(result.data.first().artist).isEqualTo("The Weeknd")
+            verify(api, times(1)).search(any())
+        }
+
+    @Test
+    fun `signed-in search retries anonymously on HTTP 400 so official YouTube Music results still load`() =
+        runTest {
+            val api = mock<InnerTubeApi>()
+            val authStore =
+                YouTubeAuthStore().apply {
+                    save(YouTubeAccountSession(cookie = "SAPISID=test_sapisid_value"))
+                }
+            val sessionManager = InnerTubeSessionManager(authStore)
+            val http400 =
+                retrofit2.HttpException(
+                    retrofit2.Response.error<SearchResponse>(400, "Bad Request".toResponseBody(null)),
+                )
+            val official = songsResponse(Triple("J7p4bzqLvCw", "Blinding Lights", "The Weeknd"))
+            whenever(api.search(any())).thenThrow(http400)
+            whenever(api.searchAnonymous(any(), any())).thenReturn(official)
+
+            val provider =
+                YouTubeMusicProvider(
+                    api = api,
+                    poTokenGenerator = mock<PoTokenGenerator>(),
+                    streamCacheManager = StreamCacheManager(),
+                    newPipeExtractorResolver = mock<NewPipeExtractorResolver>(),
+                    sessionManager = sessionManager,
+                    authStore = authStore,
+                )
+
+            val result = provider.search("Blinding Lights") as ProviderResult.Success
+            assertThat(result.data.map { it.id }).containsExactly("J7p4bzqLvCw")
+            assertThat(result.data.first().artist).isEqualTo("The Weeknd")
+            verify(api, times(1)).searchAnonymous(any(), any())
+        }
 
     @Test
     fun `toTrackList extracts Top result musicCardShelfRenderer before secondary shelves`() {
@@ -74,8 +142,8 @@ class OnlineSearchRankerTest {
                           "contents": [
                             {
                               "musicCardShelfRenderer": {
-                                "title": {"runs": [{"text": "Yajamana"}]},
-                                "subtitle": {"runs": [{"text": "Song"}, {"text": " • "}, {"text": "Vijay Prakash"}, {"text": " • "}, {"text": "4:03"}]},
+                                "title": {"runs": [{"text": "Blinding Lights"}]},
+                                "subtitle": {"runs": [{"text": "Song"}, {"text": " • "}, {"text": "The Weeknd"}, {"text": " • "}, {"text": "3:22"}]},
                                 "onTap": {"watchEndpoint": {"videoId": "topVid12345"}}
                               }
                             },
@@ -106,12 +174,12 @@ class OnlineSearchRankerTest {
         val tracks = response.toTrackList()
 
         assertThat(tracks.map { it.id }).containsExactly("topVid12345", "shelfVid678").inOrder()
-        assertThat(tracks.first().title).isEqualTo("Yajamana")
-        assertThat(tracks.first().artist).isEqualTo("Vijay Prakash")
+        assertThat(tracks.first().title).isEqualTo("Blinding Lights")
+        assertThat(tracks.first().artist).isEqualTo("The Weeknd")
     }
 
     @Test
-    fun `toTrackList extracts itemSectionRenderer rows and ranker demotes 29-min jukeboxes`() {
+    fun `toTrackList extracts itemSectionRenderer rows cleanly`() {
         val payload =
             """
             {
@@ -147,11 +215,5 @@ class OnlineSearchRankerTest {
         val response = json.decodeFromString(SearchResponse.serializer(), payload)
         val parsed = response.toTrackList()
         assertThat(parsed.map { it.id }).containsExactly("itemSec1234")
-
-        val jukebox =
-            ytTrack("jb1", "Yajamana Kannada Movie Songs - Video Jukebox", "SGV")
-                .copy(durationMs = 29 * 60_000L, isVideo = true)
-        val ranked = OnlineSearchRanker.rank("Yajamana", listOf(jukebox, parsed.first()))
-        assertThat(ranked.first().id).isEqualTo("itemSec1234")
     }
 }

@@ -20,6 +20,7 @@ internal data class NowPlayingLayout(
     val headerSourceHeight: Dp,
     val afterHeaderGap: Dp,
     val afterArtworkGap: Dp,
+    val maxInfoGap: Dp,
     val qualityPillTopGap: Dp,
     val afterInfoGap: Dp,
     val waveformFullHeight: Dp,
@@ -33,6 +34,58 @@ internal data class NowPlayingLayout(
     val skipIconSize: Dp,
     val titleScaleFactor: Float,
 )
+
+internal data class NowPlayingMiddlePlacement(
+    val artTopPx: Int,
+    val artSidePx: Int,
+    val lyricsHeightPx: Int,
+    val infoTopPx: Int,
+)
+
+/**
+ * Places the square cover and the title/artist/quality block inside the safe vertical span between
+ * the header and the waveform so the info block always sits at the exact vertical midpoint between
+ * the cover's bottom edge and the waveform's top edge on every device and font scale.
+ */
+@Suppress("LongParameterList")
+internal fun computeNowPlayingMiddlePlacement(
+    containerWidthPx: Int,
+    containerHeightPx: Int,
+    infoHeightPx: Int,
+    artworkLimitPx: Int,
+    minInfoGapPx: Int,
+    maxInfoGapPx: Int,
+    lyricsProgress: Float,
+    lyricsTopGapPx: Int,
+    lyricsBottomGapPx: Int,
+): NowPlayingMiddlePlacement {
+    val t = lyricsProgress.coerceIn(0f, 1f)
+    val clampedInfoH = infoHeightPx.coerceAtLeast(0)
+    val artSide =
+        minOf(
+            containerWidthPx.coerceAtLeast(0),
+            artworkLimitPx.coerceAtLeast(0),
+            (containerHeightPx - clampedInfoH - minInfoGapPx * 2).coerceAtLeast(0),
+        )
+    val spareAfterArtAndInfo = (containerHeightPx - artSide - clampedInfoH).coerceAtLeast(0)
+    val excessAboveMaxGap = (spareAfterArtAndInfo - maxInfoGapPx * 2).coerceAtLeast(0)
+    val artTop = excessAboveMaxGap / 2
+    val artBottom = artTop + artSide
+    val betweenArtAndWaveform = (containerHeightPx - artBottom).coerceAtLeast(clampedInfoH)
+    val normalInfoTop = artBottom + (betweenArtAndWaveform - clampedInfoH) / 2
+
+    val lyricsInfoTop = (containerHeightPx - lyricsBottomGapPx - clampedInfoH).coerceAtLeast(0)
+    val infoTop = (normalInfoTop + (lyricsInfoTop - normalInfoTop) * t).toInt()
+    val currentTopGap = (minInfoGapPx + (lyricsTopGapPx - minInfoGapPx) * t).toInt()
+    val lyricsHeight = (infoTop - currentTopGap).coerceAtLeast(0)
+
+    return NowPlayingMiddlePlacement(
+        artTopPx = artTop,
+        artSidePx = artSide,
+        lyricsHeightPx = lyricsHeight,
+        infoTopPx = infoTop,
+    )
+}
 
 internal fun nowPlayingLayout(
     availableWidth: Dp,
@@ -55,9 +108,10 @@ internal fun nowPlayingLayout(
         playingFromTopPadding = lerp(10.dp, 4.dp, compact),
         headerSourceHeight = lerp(64.dp, 50.dp, compact),
         afterHeaderGap = lerp(4.dp, 2.dp, compact),
-        afterArtworkGap = lerp(12.dp, 6.dp, compact),
+        afterArtworkGap = lerp(12.dp, 8.dp, compact),
+        maxInfoGap = 36.dp,
         qualityPillTopGap = lerp(8.dp, 4.dp, compact),
-        afterInfoGap = lerp(24.dp, 14.dp, compact),
+        afterInfoGap = lerp(12.dp, 8.dp, compact),
         waveformFullHeight = (availableHeight * 0.20f).coerceIn(116.dp, 192.dp),
         waveformLyricsHeight = (availableHeight * 0.145f).coerceIn(100.dp, 138.dp),
         afterWaveformGap = lerp(24.dp, 6.dp, compact),

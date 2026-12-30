@@ -21,6 +21,12 @@ interface InnerTubeApi {
         @Body body: SearchRequest,
     ): SearchResponse
 
+    @POST("search")
+    suspend fun searchAnonymous(
+        @Body body: SearchRequest,
+        @Header(InnerTubeHeaderInterceptor.ANONYMOUS_HEADER) anonymous: String = "1",
+    ): SearchResponse
+
     @POST("account/account_menu")
     suspend fun accountMenu(
         @Body body: BrowseRequest,
@@ -50,5 +56,11 @@ interface InnerTubeApi {
     @POST("next")
     suspend fun next(
         @Body body: NextRequest,
+    ): JsonElement
+
+    @POST("next")
+    suspend fun nextAnonymous(
+        @Body body: NextRequest,
+        @Header(InnerTubeHeaderInterceptor.ANONYMOUS_HEADER) anonymous: String = "1",
     ): JsonElement
 }
