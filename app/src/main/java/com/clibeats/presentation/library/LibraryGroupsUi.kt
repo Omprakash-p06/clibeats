@@ -11,7 +11,6 @@ package com.clibeats.presentation.library
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,24 +24,34 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -50,10 +59,10 @@ import coil.compose.AsyncImage
 import com.clibeats.presentation.component.AlphabetFastScrollbar
 import com.clibeats.presentation.playlist.PlayButton
 import com.clibeats.presentation.playlist.PlaylistViewMode
-import com.clibeats.presentation.playlist.ViewModeBar
 import com.clibeats.presentation.theme.CliBeatsAccent
 import com.clibeats.presentation.theme.CliBeatsBorderInactive
 import com.clibeats.presentation.theme.CliBeatsDivider
+import com.clibeats.presentation.theme.CliBeatsSurface
 import com.clibeats.presentation.theme.CliBeatsSurfaceVariant
 import com.clibeats.presentation.theme.CliBeatsTextPrimary
 import com.clibeats.presentation.theme.CliBeatsTextSecondary
@@ -123,45 +132,32 @@ internal fun statsLabel(
 }
 
 /**
- * Artists or albums as a small / large grid, a list or a details list (the same four views as Playlists),
- * with a sort switch. Each one opens on tap and has a ▶ to play it straight away.
+ * Airy Artists or Albums browser (controls live in the single sleek toolbar above).
+ * Shows the right-edge A–Z fast-scrollbar ONLY when sorted A–Z.
  */
 @Composable
 internal fun GroupBrowser(
     entries: List<GroupEntry>,
-    noun: String,
     viewMode: PlaylistViewMode,
-    onViewModeChange: (PlaylistViewMode) -> Unit,
     sort: GroupSort,
-    onSortChange: (GroupSort) -> Unit,
-    /** Owned by the Library, so the grid is where you left it after opening an artist or album. */
     gridState: LazyGridState,
 ) {
+    val alphabetical = sort == GroupSort.A_TO_Z
     AlphabetFastScrollbar(
         gridState = gridState,
         labels = entries.map { it.title },
-        alphabetical = sort == GroupSort.A_TO_Z,
-        headerOffset = 1,
+        alphabetical = alphabetical,
+        enabled = alphabetical,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(viewMode.columns),
             state = gridState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 12.dp),
+            contentPadding = PaddingValues(top = 10.dp, bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
-            verticalArrangement = Arrangement.spacedBy(if (viewMode.isGrid) GRID_GAP else 0.dp),
+            verticalArrangement = Arrangement.spacedBy(if (viewMode.isGrid) GRID_GAP else 4.dp),
         ) {
-            item(key = "toolbar", span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    ViewModeBar(
-                        label = if (entries.size == 1) "1 $noun" else "${entries.size} ${noun}s",
-                        selected = viewMode,
-                        onSelect = onViewModeChange,
-                    )
-                    SortBar(sort = sort, onSelect = onSortChange)
-                }
-            }
             items(entries, key = { it.key }) { entry ->
                 when (viewMode) {
                     PlaylistViewMode.GRID_SMALL -> GroupTile(entry, large = false)
@@ -174,70 +170,143 @@ internal fun GroupBrowser(
     }
 }
 
+/**
+ * Compact CLI sort dropdown chip (`↕ A–Z ▾` / `↕ RECENT ▾`) replacing crowded multi-chip sort bars.
+ */
 @Composable
-internal fun SortBar(
-    sort: GroupSort,
-    onSelect: (GroupSort) -> Unit,
+internal fun <T> CompactSortChip(
+    command: String,
+    currentLabel: String,
+    options: List<T>,
+    optionLabel: (T) -> String,
+    isSelected: (T) -> Boolean,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(top = 6.dp, bottom = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text = "SORT", style = MaterialTheme.typography.labelSmall, color = CliBeatsTextSecondary)
-        GroupSort.entries.forEach { option ->
-            val isSelected = option == sort
+    var expanded by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(4.dp)
+    Box(modifier = modifier) {
+        Row(
+            modifier =
+                Modifier
+                    .clip(shape)
+                    .background(CliBeatsSurface)
+                    .border(1.dp, CliBeatsDivider, shape)
+                    .clickable(role = Role.Button, onClickLabel = "Change sort order") { expanded = true }
+                    .padding(start = 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.Sort,
+                contentDescription = null,
+                tint = CliBeatsAccent,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(4.dp))
             Text(
-                text = option.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isSelected) CliBeatsAccent else CliBeatsTextSecondary,
+                text = currentLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = CliBeatsTextPrimary,
                 maxLines = 1,
-                modifier =
-                    Modifier
-                        .border(1.dp, if (isSelected) CliBeatsAccent else CliBeatsDivider)
-                        .semantics { selected = isSelected }
-                        .clickable(role = Role.RadioButton) { onSelect(option) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                softWrap = false,
+            )
+            Icon(
+                imageVector = Icons.Outlined.ArrowDropDown,
+                contentDescription = null,
+                tint = CliBeatsTextSecondary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        CompactSortDropdown(
+            expanded = expanded,
+            onDismiss = { expanded = false },
+            command = command,
+            options = options,
+            optionLabel = optionLabel,
+            isSelected = isSelected,
+            onSelect = {
+                expanded = false
+                onSelect(it)
+            },
+            shape = shape,
+        )
+    }
+}
+
+@Composable
+private fun <T> CompactSortDropdown(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    command: String,
+    options: List<T>,
+    optionLabel: (T) -> String,
+    isSelected: (T) -> Boolean,
+    onSelect: (T) -> Unit,
+    shape: Shape,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.border(1.dp, CliBeatsAccent.copy(alpha = 0.6f), shape),
+    ) {
+        Text(
+            text = "> $command",
+            style = MaterialTheme.typography.labelSmall,
+            color = CliBeatsAccent,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+        )
+        options.forEach { option ->
+            val active = isSelected(option)
+            DropdownMenuItem(
+                onClick = { onSelect(option) },
+                text = {
+                    Text(
+                        text = optionLabel(option),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (active) CliBeatsAccent else CliBeatsTextPrimary,
+                    )
+                },
+                trailingIcon = {
+                    if (active) {
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = "Selected",
+                            tint = CliBeatsAccent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                },
             )
         }
     }
 }
 
+/** Single-tap view mode cycle button (`Small grid → Large grid → List → Details`) keeping the toolbar uncluttered. */
 @Composable
-internal fun TrackSortBar(
-    sort: TrackSort,
-    onSelect: (TrackSort) -> Unit,
+internal fun CompactViewCycleButton(
+    mode: PlaylistViewMode,
+    onCycle: (PlaylistViewMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    val next = PlaylistViewMode.entries[(mode.ordinal + 1) % PlaylistViewMode.entries.size]
+    val shape = RoundedCornerShape(4.dp)
+    Box(
         modifier =
             modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+                .size(CONTROL_BTN_HEIGHT)
+                .clip(shape)
+                .background(CliBeatsSurface)
+                .border(1.dp, CliBeatsDivider, shape)
+                .clickable(role = Role.Button) { onCycle(next) }
+                .semantics { contentDescription = "View: ${mode.label}. Tap for ${next.label}" },
+        contentAlignment = Alignment.Center,
     ) {
-        Text(text = "SORT", style = MaterialTheme.typography.labelSmall, color = CliBeatsTextSecondary)
-        TrackSort.entries.forEach { option ->
-            val isSelected = option == sort
-            Text(
-                text = option.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isSelected) CliBeatsAccent else CliBeatsTextSecondary,
-                maxLines = 1,
-                modifier =
-                    Modifier
-                        .border(1.dp, if (isSelected) CliBeatsAccent else CliBeatsDivider)
-                        .semantics { selected = isSelected }
-                        .clickable(role = Role.RadioButton) { onSelect(option) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-            )
-        }
+        Icon(
+            imageVector = mode.icon,
+            contentDescription = null,
+            tint = CliBeatsAccent,
+            modifier = Modifier.size(17.dp),
+        )
     }
 }
 
@@ -285,7 +354,6 @@ private fun GroupTile(
                 title = entry.title,
                 size = if (large) PLAY_LARGE else PLAY_SMALL,
                 onClick = entry.onPlay,
-                // Inset more on a round cover so the button sits inside the circle.
                 modifier =
                     Modifier.align(Alignment.BottomEnd).padding(
                         when {
@@ -341,7 +409,6 @@ private fun GroupRow(
     ) {
         GroupCover(entry, Modifier.size(coverSize), glyphLarge = details)
         Spacer(Modifier.width(12.dp))
-        // Takes the room left, so a long name is cut with … instead of squeezing the counts.
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = entry.title,
@@ -371,7 +438,8 @@ private fun GroupRow(
     }
 }
 
-private val GRID_GAP = 10.dp
+private val GRID_GAP = 14.dp
+private val CONTROL_BTN_HEIGHT = 30.dp
 private val PLAY_SMALL = 30.dp
 private val PLAY_LARGE = 38.dp
 private val PLAY_ROW = 36.dp

@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,10 +45,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,12 +63,14 @@ import com.clibeats.presentation.component.TrackActionsViewModel
 import com.clibeats.presentation.component.TrackArtwork
 import com.clibeats.presentation.playlist.PlaylistDetailView
 import com.clibeats.presentation.playlist.PlaylistScreen
+import com.clibeats.presentation.playlist.PlaylistViewMode
 import com.clibeats.presentation.playlist.PlaylistViewModel
 import com.clibeats.presentation.playlist.SelectionActions
 import com.clibeats.presentation.search.formatDuration
 import com.clibeats.presentation.theme.CliBeatsAccent
 import com.clibeats.presentation.theme.CliBeatsBackground
 import com.clibeats.presentation.theme.CliBeatsDivider
+import com.clibeats.presentation.theme.CliBeatsSurface
 import com.clibeats.presentation.theme.CliBeatsTextSecondary
 
 @Suppress("FunctionNaming", "LongMethod", "CyclomaticComplexMethod")
@@ -113,7 +117,6 @@ fun LibraryScreen(
     val trackSort by viewModel.trackSort.collectAsStateWithLifecycle()
     val artistSort by viewModel.artistSort.collectAsStateWithLifecycle()
     val albumSort by viewModel.albumSort.collectAsStateWithLifecycle()
-    val folderSort by viewModel.folderSort.collectAsStateWithLifecycle()
     val groupView by viewModel.groupView.collectAsStateWithLifecycle()
     val sourceFilter by viewModel.sourceFilter.collectAsStateWithLifecycle()
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
@@ -129,34 +132,35 @@ fun LibraryScreen(
                 .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
         LibraryModeToggle(mode = mode, onSelect = viewModel::setMode)
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         val success = state as? LibraryUiState.Success
-        val sectionTitle = librarySectionTitle(mode, success)
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        if (mode == LibraryMode.FOLDERS) {
+            val count = success?.folders?.size ?: 0
             Text(
-                text = "> $sectionTitle",
-                style = MaterialTheme.typography.labelMedium,
-                color = CliBeatsAccent,
+                text = "> $count ${if (count == 1) "folder" else "folders"} · A–Z",
+                style = MaterialTheme.typography.labelSmall,
+                color = CliBeatsTextSecondary,
+                modifier = Modifier.padding(bottom = 8.dp),
             )
-            if (mode != LibraryMode.FOLDERS) {
-                Text(
-                    text = sourceFilter.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CliBeatsTextSecondary,
-                )
-            }
+        } else {
+            LibraryControlBar(
+                mode = mode,
+                sourceFilter = sourceFilter,
+                onSelectSource = viewModel::setSourceFilter,
+                trackSort = trackSort,
+                onSelectTrackSort = viewModel::setTrackSort,
+                artistSort = artistSort,
+                onSelectArtistSort = viewModel::setArtistSort,
+                albumSort = albumSort,
+                onSelectAlbumSort = viewModel::setAlbumSort,
+                groupView = groupView,
+                onCycleGroupView = viewModel::setGroupView,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
         }
 
-        if (mode != LibraryMode.FOLDERS) {
-            LibrarySourceFilterBar(sourceFilter = sourceFilter, onSelect = viewModel::setSourceFilter)
-        }
         HorizontalDivider(thickness = 1.dp, color = CliBeatsDivider)
-        Spacer(modifier = Modifier.height(4.dp))
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (val currentState = state) {
@@ -191,7 +195,6 @@ fun LibraryScreen(
                             TracksList(
                                 tracks = currentState.tracks,
                                 sort = trackSort,
-                                onSortChange = viewModel::setTrackSort,
                                 listState = tracksListState,
                                 downloadedIds = downloadedIds,
                                 playingTrackId = playingId,
@@ -211,11 +214,8 @@ fun LibraryScreen(
                                             onPlay = { viewModel.playGroup(artist.tracks, 0, artist.name) },
                                         )
                                     },
-                                noun = "artist",
                                 viewMode = groupView,
-                                onViewModeChange = viewModel::setGroupView,
                                 sort = artistSort,
-                                onSortChange = viewModel::setArtistSort,
                                 gridState = artistsGridState,
                             )
                         LibraryMode.ALBUMS ->
@@ -227,18 +227,13 @@ fun LibraryScreen(
                                             onPlay = { viewModel.playGroup(album.tracks, 0, album.title) },
                                         )
                                     },
-                                noun = "album",
                                 viewMode = groupView,
-                                onViewModeChange = viewModel::setGroupView,
                                 sort = albumSort,
-                                onSortChange = viewModel::setAlbumSort,
                                 gridState = albumsGridState,
                             )
                         LibraryMode.FOLDERS ->
                             FolderBrowser(
                                 folders = currentState.folders,
-                                sort = folderSort,
-                                onSortChange = viewModel::setFolderSort,
                                 listState = foldersListState,
                                 onOpenFolder = { folder -> viewModel.open(OpenedGroup.Folder(folder.path)) },
                                 onPlayFolder = { folder -> viewModel.playGroup(folder.tracks, 0, folder.name) },
@@ -251,47 +246,117 @@ fun LibraryScreen(
     }
 }
 
-private fun librarySectionTitle(
-    mode: LibraryMode,
-    success: LibraryUiState.Success?,
-): String =
-    when (mode) {
-        LibraryMode.TRACKS -> {
-            val count = success?.tracks?.size ?: 0
-            "TRACKS · $count ${if (count == 1) "song" else "songs"}"
-        }
-        LibraryMode.ARTISTS -> "ARTISTS · ${success?.artists?.size ?: 0}"
-        LibraryMode.ALBUMS -> "ALBUMS · ${success?.albums?.size ?: 0}"
-        LibraryMode.FOLDERS -> "FOLDERS · ${success?.folders?.size ?: 0}"
-        LibraryMode.PLAYLISTS -> "PLAYLISTS"
-    }
-
+/**
+ * Single sleek CLI control row uniting source filter (`ALL · ONLINE · LOCAL`), compact sort dropdown,
+ * and (on Artists/Albums) single-tap view switcher — eliminating stacked multi-bar congestion.
+ */
+@Suppress("LongParameterList")
 @Composable
-private fun LibrarySourceFilterBar(
+private fun LibraryControlBar(
+    mode: LibraryMode,
     sourceFilter: LibrarySourceFilter,
-    onSelect: (LibrarySourceFilter) -> Unit,
+    onSelectSource: (LibrarySourceFilter) -> Unit,
+    trackSort: TrackSort,
+    onSelectTrackSort: (TrackSort) -> Unit,
+    artistSort: GroupSort,
+    onSelectArtistSort: (GroupSort) -> Unit,
+    albumSort: GroupSort,
+    onSelectAlbumSort: (GroupSort) -> Unit,
+    groupView: PlaylistViewMode,
+    onCycleGroupView: (PlaylistViewMode) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompactSourceSegmented(
+            selected = sourceFilter,
+            onSelect = onSelectSource,
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            when (mode) {
+                LibraryMode.TRACKS ->
+                    CompactSortChip(
+                        command = "sort --tracks",
+                        currentLabel = trackSort.label,
+                        options = TrackSort.entries,
+                        optionLabel = { it.label },
+                        isSelected = { it == trackSort },
+                        onSelect = onSelectTrackSort,
+                    )
+                LibraryMode.ARTISTS -> {
+                    CompactSortChip(
+                        command = "sort --artists",
+                        currentLabel = artistSort.label,
+                        options = GroupSort.entries,
+                        optionLabel = { it.label },
+                        isSelected = { it == artistSort },
+                        onSelect = onSelectArtistSort,
+                    )
+                    CompactViewCycleButton(mode = groupView, onCycle = onCycleGroupView)
+                }
+                LibraryMode.ALBUMS -> {
+                    CompactSortChip(
+                        command = "sort --albums",
+                        currentLabel = albumSort.label,
+                        options = GroupSort.entries,
+                        optionLabel = { it.label },
+                        isSelected = { it == albumSort },
+                        onSelect = onSelectAlbumSort,
+                    )
+                    CompactViewCycleButton(mode = groupView, onCycle = onCycleGroupView)
+                }
+                LibraryMode.PLAYLISTS, LibraryMode.FOLDERS -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactSourceSegmented(
+    selected: LibrarySourceFilter,
+    onSelect: (LibrarySourceFilter) -> Unit,
+) {
+    val shape = RoundedCornerShape(4.dp)
+    Row(
+        modifier =
+            Modifier
+                .clip(shape)
+                .background(CliBeatsSurface)
+                .border(1.dp, CliBeatsDivider, shape)
+                .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         LibrarySourceFilter.entries.forEach { option ->
-            val selected = sourceFilter == option
-            val label = if (selected) "[● ${option.label}]" else "[ ${option.label} ]"
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (selected) CliBeatsAccent else CliBeatsTextSecondary,
-                maxLines = 1,
-                textAlign = TextAlign.Center,
+            val isSelected = option == selected
+            Box(
                 modifier =
                     Modifier
-                        .weight(1f)
-                        .semantics { this.selected = selected }
-                        .border(1.dp, if (selected) CliBeatsAccent else CliBeatsDivider)
+                        .clip(RoundedCornerShape(3.dp))
+                        .then(
+                            if (isSelected) Modifier.background(CliBeatsAccent.copy(alpha = 0.18f)) else Modifier,
+                        )
+                        .semantics { this.selected = isSelected }
                         .clickable(role = Role.Tab) { onSelect(option) }
-                        .padding(vertical = 8.dp),
-            )
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = option.label,
+                    style =
+                        MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        ),
+                    color = if (isSelected) CliBeatsAccent else CliBeatsTextSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -301,7 +366,6 @@ private fun LibrarySourceFilterBar(
 private fun TracksList(
     tracks: List<Track>,
     sort: TrackSort,
-    onSortChange: (TrackSort) -> Unit,
     listState: LazyListState,
     downloadedIds: Set<String> = emptySet(),
     playingTrackId: String? = null,
@@ -310,41 +374,40 @@ private fun TracksList(
     onLongPress: (Track) -> Unit,
     onSwipeLeft: (Track) -> Unit,
 ) {
+    val alphabetical = sort == TrackSort.A_TO_Z || sort == TrackSort.ARTIST
     val scrollLabels =
         if (sort == TrackSort.ARTIST) {
             tracks.map { it.artist }
         } else {
             tracks.map { it.title }
         }
-    Column(modifier = Modifier.fillMaxSize()) {
-        TrackSortBar(sort = sort, onSelect = onSortChange)
-        AlphabetFastScrollbar(
-            listState = listState,
-            labels = scrollLabels,
-            alphabetical = sort == TrackSort.A_TO_Z || sort == TrackSort.ARTIST,
-            headerOffset = 1,
-            modifier = Modifier.weight(1f),
-        ) {
-            LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                item(key = "tracks_table_header") {
-                    SongTableHeader()
-                }
-                itemsIndexed(items = tracks, key = { _, track -> track.id }) { index, track ->
-                    SongTableRow(
-                        swipeTrack = track,
-                        trackTitle = track.title,
-                        artist = track.artist,
-                        duration = formatDuration(track.durationMs),
-                        index = index + 1,
-                        isDownloaded = track.id in downloadedIds,
-                        isNowPlaying = track.id == playingTrackId,
-                        artworkContent = { TrackArtwork(artworkUrl = track.artworkUrl, size = 32) },
-                        onClick = { onTrackClick(track, index) },
-                        onSwipeRight = { onSwipeRight(track) },
-                        onLongPress = { onLongPress(track) },
-                        onSwipeLeft = { onSwipeLeft(track) },
-                    )
-                }
+    AlphabetFastScrollbar(
+        listState = listState,
+        labels = scrollLabels,
+        alphabetical = alphabetical,
+        enabled = alphabetical,
+        headerOffset = 1,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            item(key = "tracks_table_header") {
+                SongTableHeader()
+            }
+            itemsIndexed(items = tracks, key = { _, track -> track.id }) { index, track ->
+                SongTableRow(
+                    swipeTrack = track,
+                    trackTitle = track.title,
+                    artist = track.artist,
+                    duration = formatDuration(track.durationMs),
+                    index = index + 1,
+                    isDownloaded = track.id in downloadedIds,
+                    isNowPlaying = track.id == playingTrackId,
+                    artworkContent = { TrackArtwork(artworkUrl = track.artworkUrl, size = 32) },
+                    onClick = { onTrackClick(track, index) },
+                    onSwipeRight = { onSwipeRight(track) },
+                    onLongPress = { onLongPress(track) },
+                    onSwipeLeft = { onSwipeLeft(track) },
+                )
             }
         }
     }

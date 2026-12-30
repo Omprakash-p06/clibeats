@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -283,6 +284,19 @@ class HomeViewModel
                     repo.onlineClears.drop(1).collect {
                         coordinator.rebuildYourRows(viewModelScope, applyToVisible = shownProviderId == YOUTUBE_ID)
                     }
+                }
+            }
+            historyRepository?.let { history ->
+                viewModelScope.launch {
+                    history.getRecentlyPlayedTracksSince(0L, 1)
+                        .map { tracks -> tracks.firstOrNull { it.providerId != LOCAL_ID }?.id }
+                        .distinctUntilChanged()
+                        .drop(1)
+                        .collect { latestOnlineId ->
+                            if (latestOnlineId != null && shownProviderId == YOUTUBE_ID) {
+                                coordinator.refreshExploreForLatestPlay(viewModelScope, _languages.value)
+                            }
+                        }
                 }
             }
             val connections: kotlinx.coroutines.flow.Flow<Long>? = networkMonitor.connections

@@ -18,7 +18,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -48,12 +47,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.clibeats.presentation.layout.LockTabSwipe
 import com.clibeats.presentation.theme.CliBeatsDivider
 import com.clibeats.presentation.theme.CliBeatsSurface
-import com.clibeats.presentation.theme.CliBeatsTextSecondary
 import com.clibeats.presentation.theme.LocalAccentColor
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -61,9 +60,6 @@ import kotlin.math.roundToInt
 /** Pure letter-index math for the CLI A–Z fast-scrollbar (unit-tested directly). */
 internal object FastScrollIndex {
     val LETTERS: List<Char> = listOf('#') + ('A'..'Z')
-    private val GUIDE_TICKS: List<Char> = listOf('#', 'A', 'E', 'I', 'M', 'Q', 'U', 'Z')
-
-    fun guideTicks(): List<Char> = GUIDE_TICKS
 
     fun leadingBucket(label: String): Char {
         val ch = label.firstOrNull { it.isLetterOrDigit() } ?: return '#'
@@ -112,8 +108,8 @@ internal object FastScrollIndex {
 }
 
 /**
- * Right-edge draggable CLI fast-scrollbar for [LazyListState].
- * Dragging scrubs smoothly and displays a monospace `[ A ]`..`[ Z ]` / `[ # ]` popup beside the thumb.
+ * Right-edge draggable CLI A–Z fast-scrollbar for [LazyListState].
+ * Only shown when [enabled] (alphabetical sorts) so non-alphabetical lists keep full width.
  */
 @Composable
 fun AlphabetFastScrollbar(
@@ -121,6 +117,7 @@ fun AlphabetFastScrollbar(
     labels: List<String>,
     alphabetical: Boolean,
     modifier: Modifier = Modifier,
+    enabled: Boolean = alphabetical,
     headerOffset: Int = 0,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -138,6 +135,7 @@ fun AlphabetFastScrollbar(
     FastScrollbarHost(
         labels = labels,
         alphabetical = alphabetical,
+        enabled = enabled,
         scrollFraction = scrollFraction,
         onJumpToIndex = { itemIdx ->
             scope.launch { listState.scrollToItem((itemIdx + headerOffset).coerceAtLeast(0)) }
@@ -148,7 +146,8 @@ fun AlphabetFastScrollbar(
 }
 
 /**
- * Right-edge draggable CLI fast-scrollbar for [LazyGridState].
+ * Right-edge draggable CLI A–Z fast-scrollbar for [LazyGridState].
+ * Only shown when [enabled] (alphabetical sorts) so non-alphabetical grids keep full width.
  */
 @Composable
 fun AlphabetFastScrollbar(
@@ -156,6 +155,7 @@ fun AlphabetFastScrollbar(
     labels: List<String>,
     alphabetical: Boolean,
     modifier: Modifier = Modifier,
+    enabled: Boolean = alphabetical,
     headerOffset: Int = 0,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -173,6 +173,7 @@ fun AlphabetFastScrollbar(
     FastScrollbarHost(
         labels = labels,
         alphabetical = alphabetical,
+        enabled = enabled,
         scrollFraction = scrollFraction,
         onJumpToIndex = { itemIdx ->
             scope.launch { gridState.scrollToItem((itemIdx + headerOffset).coerceAtLeast(0)) }
@@ -186,12 +187,13 @@ fun AlphabetFastScrollbar(
 private fun FastScrollbarHost(
     labels: List<String>,
     alphabetical: Boolean,
+    enabled: Boolean,
     scrollFraction: Float,
     onJumpToIndex: (Int) -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val showRail = labels.size >= MIN_ITEMS_FOR_SCROLLBAR
+    val showRail = enabled && labels.size >= MIN_ITEMS_FOR_SCROLLBAR
     var dragging by remember { mutableStateOf(false) }
 
     LockTabSwipe(dragging)
@@ -239,13 +241,13 @@ private fun FastScrollbarRail(
             modifier
                 .fillMaxHeight()
                 .width(RAIL_TOUCH_WIDTH)
-                .padding(vertical = 8.dp),
+                .padding(vertical = 10.dp),
     ) {
         val trackHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
         val thumbHeightPx = with(density) { THUMB_HEIGHT.toPx() }
         val bubbleSizePx = with(density) { BUBBLE_SIZE.toPx() }
-        val bubbleShiftPx = with(density) { 12.dp.roundToPx() }
-        val bubbleXOffsetPx = with(density) { (RAIL_TOUCH_WIDTH + 10.dp).roundToPx() }
+        val bubbleShiftPx = with(density) { ((BUBBLE_SIZE - THUMB_HEIGHT) / 2).roundToPx() }
+        val bubbleXOffsetPx = with(density) { (RAIL_TOUCH_WIDTH + 12.dp).roundToPx() }
         val usablePx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
         val fraction = if (dragging) dragFraction else scrollFraction
         val thumbOffsetY = (fraction.coerceIn(0f, 1f) * usablePx).roundToInt()
@@ -275,7 +277,6 @@ private fun FastScrollbarRail(
         ) {
             RailVisuals(
                 dragging = dragging,
-                activeLetter = activeLetter,
                 thumbOffsetY = thumbOffsetY,
                 accent = accent,
             )
@@ -327,7 +328,6 @@ private fun Modifier.fastScrollGesture(
 @Composable
 private fun BoxScope.RailVisuals(
     dragging: Boolean,
-    activeLetter: Char?,
     thumbOffsetY: Int,
     accent: Color,
 ) {
@@ -335,39 +335,22 @@ private fun BoxScope.RailVisuals(
         modifier =
             Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 3.dp)
+                .padding(end = 4.dp)
                 .fillMaxHeight()
                 .width(2.dp)
+                .clip(RoundedCornerShape(1.dp))
                 .background(CliBeatsDivider),
     )
-    Column(
-        modifier =
-            Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxHeight()
-                .padding(start = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        FastScrollIndex.guideTicks().forEach { ch ->
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Text(
-                    text = ch.toString(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (dragging && activeLetter == ch) accent else CliBeatsTextSecondary.copy(alpha = 0.6f),
-                )
-            }
-        }
-    }
     Box(
         modifier =
             Modifier
                 .align(Alignment.TopEnd)
                 .offset { IntOffset(x = 0, y = thumbOffsetY) }
-                .padding(end = 1.dp)
-                .width(if (dragging) 5.dp else 4.dp)
+                .padding(end = 2.dp)
+                .width(if (dragging) 6.dp else 4.dp)
                 .height(THUMB_HEIGHT)
-                .clip(RoundedCornerShape(2.dp))
-                .background(if (dragging) accent else accent.copy(alpha = 0.72f)),
+                .clip(RoundedCornerShape(3.dp))
+                .background(if (dragging) accent else accent.copy(alpha = 0.78f)),
     )
 }
 
@@ -390,22 +373,25 @@ private fun FastScrollLetterBubble(
             modifier =
                 Modifier
                     .size(BUBBLE_SIZE)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .background(CliBeatsSurface)
-                    .border(1.5.dp, accent, RoundedCornerShape(4.dp)),
+                    .border(1.5.dp, accent, RoundedCornerShape(6.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "[ $letter ]",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                text = letter.toString(),
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = accent,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
 }
 
 private const val MIN_ITEMS_FOR_SCROLLBAR = 8
-private val RAIL_TOUCH_WIDTH = 24.dp
-private val CONTENT_END_CLEARANCE = 22.dp
-private val THUMB_HEIGHT = 36.dp
-private val BUBBLE_SIZE = 54.dp
+private val RAIL_TOUCH_WIDTH = 22.dp
+private val CONTENT_END_CLEARANCE = 28.dp
+private val THUMB_HEIGHT = 40.dp
+private val BUBBLE_SIZE = 52.dp

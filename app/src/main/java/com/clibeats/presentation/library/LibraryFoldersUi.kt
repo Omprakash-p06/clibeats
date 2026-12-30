@@ -67,39 +67,35 @@ import com.clibeats.presentation.theme.CliBeatsTextSecondary
 import com.clibeats.presentation.theme.LocalAccentColor
 
 /**
- * Local storage Folders browser inside Library: lists each scanned music folder with song count,
- * embedded `.m3u` / `.m3u8` / `.pls` playlist count, sort toggle, and right-edge A–Z scrollbar.
+ * Local storage Folders browser inside Library: always sorted A–Z with no cluttering sort bar,
+ * showing each music folder with song count, embedded `.m3u8` playlist count, and clean A–Z scrollbar.
  */
 @Composable
 internal fun FolderBrowser(
     folders: List<FolderGroup>,
-    sort: GroupSort,
-    onSortChange: (GroupSort) -> Unit,
     listState: LazyListState,
     onOpenFolder: (FolderGroup) -> Unit,
     onPlayFolder: (FolderGroup) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        SortBar(sort = sort, onSelect = onSortChange)
-        AlphabetFastScrollbar(
-            listState = listState,
-            labels = folders.map { it.name },
-            alphabetical = sort == GroupSort.A_TO_Z,
-            modifier = Modifier.weight(1f),
+    AlphabetFastScrollbar(
+        listState = listState,
+        labels = folders.map { it.name },
+        alphabetical = true,
+        enabled = true,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(folders, key = { it.path.lowercase() }) { folder ->
-                    FolderRow(
-                        folder = folder,
-                        onClick = { onOpenFolder(folder) },
-                        onPlay = { onPlayFolder(folder) },
-                    )
-                }
+            items(folders, key = { it.path.lowercase() }) { folder ->
+                FolderRow(
+                    folder = folder,
+                    onClick = { onOpenFolder(folder) },
+                    onPlay = { onPlayFolder(folder) },
+                )
             }
         }
     }
@@ -121,7 +117,7 @@ private fun FolderRow(
                 .background(CliBeatsSurface)
                 .border(1.dp, CliBeatsBorderInactive, shape)
                 .clickable(role = Role.Button, onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -192,8 +188,8 @@ private fun FolderRow(
 }
 
 /**
- * Inside one local folder: shows any `.m3u` / `.m3u8` / `.pls` playlists located inside that folder,
- * followed by all audio tracks in that folder with sorting and the draggable A–Z fast-scrollbar.
+ * Inside one local folder: shows any `.m3u` / `.m3u8` / `.pls` playlists located inside that folder
+ * (with a playlist icon), followed by all audio tracks with compact sort + A–Z fast-scrollbar.
  */
 @Composable
 internal fun OpenedFolderView(
@@ -219,6 +215,7 @@ internal fun OpenedFolderView(
             0
         }
     val trackHeaderOffset = playlistHeaderCount + 1
+    val alphabetical = trackSort == TrackSort.A_TO_Z || trackSort == TrackSort.ARTIST
     val scrollLabels =
         if (trackSort == TrackSort.ARTIST) {
             folder.tracks.map { it.artist }
@@ -281,30 +278,37 @@ internal fun OpenedFolderView(
         if (folder.tracks.isNotEmpty()) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                FolderActionChip(
-                    label = "PLAY",
-                    icon = Icons.Outlined.PlayArrow,
-                    onClick = { onPlayTracks(folder.tracks, 0, folder.name) },
-                )
-                FolderActionChip(
-                    label = "SHUFFLE",
-                    icon = Icons.Outlined.Shuffle,
-                    onClick = { onPlayTracks(folder.tracks.shuffled(), 0, folder.name) },
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FolderActionChip(
+                        label = "PLAY",
+                        icon = Icons.Outlined.PlayArrow,
+                        onClick = { onPlayTracks(folder.tracks, 0, folder.name) },
+                    )
+                    FolderActionChip(
+                        label = "SHUFFLE",
+                        icon = Icons.Outlined.Shuffle,
+                        onClick = { onPlayTracks(folder.tracks.shuffled(), 0, folder.name) },
+                    )
+                }
+                CompactSortChip(
+                    command = "sort --folder",
+                    currentLabel = trackSort.label,
+                    options = TrackSort.entries,
+                    optionLabel = { it.label },
+                    isSelected = { it == trackSort },
+                    onSelect = onTrackSortChange,
                 )
             }
-            TrackSortBar(
-                sort = trackSort,
-                onSelect = onTrackSortChange,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
         }
 
         AlphabetFastScrollbar(
             listState = listState,
             labels = scrollLabels,
-            alphabetical = trackSort == TrackSort.A_TO_Z || trackSort == TrackSort.ARTIST,
+            alphabetical = alphabetical,
+            enabled = alphabetical,
             headerOffset = trackHeaderOffset,
             modifier = Modifier.weight(1f),
         ) {
@@ -433,7 +437,7 @@ private fun FolderActionChip(
                 .clip(shape)
                 .border(1.dp, CliBeatsAccent.copy(alpha = 0.55f), shape)
                 .clickable(role = Role.Button, onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(imageVector = icon, contentDescription = null, tint = CliBeatsAccent, modifier = Modifier.size(16.dp))

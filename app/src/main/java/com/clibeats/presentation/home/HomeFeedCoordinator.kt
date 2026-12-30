@@ -1,4 +1,4 @@
-@file:Suppress("ForbiddenImport", "LargeClass")
+@file:Suppress("ForbiddenImport", "LargeClass", "TooManyFunctions")
 
 package com.clibeats.presentation.home
 
@@ -211,6 +211,16 @@ internal class HomeFeedCoordinator(
         trendingCache.clear()
         exploreCollections = emptyMap()
         _explore.value = ExploreSection()
+    }
+
+    /** Recomputes dynamic Explore mixes when the user plays a new online song. */
+    fun refreshExploreForLatestPlay(
+        scope: CoroutineScope,
+        languages: Set<HomeLanguage>,
+    ) {
+        val loaded = _feed.value as? FeedState.Loaded ?: return
+        if (_selectedMood.value != null) return
+        refreshExploreSection(scope, loaded.feed, languages, forceRefresh = false)
     }
 
     fun openCollection(

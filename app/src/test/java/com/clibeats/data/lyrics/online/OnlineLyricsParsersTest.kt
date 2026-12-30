@@ -145,4 +145,59 @@ class OnlineLyricsParsersTest {
         assertThat(sameText("Shape of you!", "shape of YOU")).isTrue()
         assertThat(sameText("The memories", "思い出")).isFalse()
     }
+
+    @Test
+    fun `static or all-zero timestamps downgrade to Plain instead of jumping to end line`() {
+        val staticBody =
+            """
+            {"type":"Static","metadata":{"source":"Musixmatch"},"lyrics":[
+              {"time":0,"duration":0,"text":"First line"},
+              {"time":0,"duration":0,"text":"Second line"}
+            ]}
+            """.trimIndent()
+        val staticParsed = parseLyricsPlus(staticBody)
+        assertThat(staticParsed).isInstanceOf(Lyrics.Plain::class.java)
+        assertThat((staticParsed as Lyrics.Plain).text).isEqualTo("First line\nSecond line")
+
+        val zeroTimedBody =
+            """
+            {"type":"Line","metadata":{"source":"QQ Music"},"lyrics":[
+              {"time":0,"duration":0,"text":"Line one"},
+              {"time":0,"duration":0,"text":"Line two"},
+              {"time":0,"duration":0,"text":"Line three"}
+            ]}
+            """.trimIndent()
+        assertThat(parseLyricsPlus(zeroTimedBody)).isInstanceOf(Lyrics.Plain::class.java)
+
+        val brokenLrc = com.clibeats.data.lyrics.LrcParser.parse("[00:00.00]Line 1\n[00:00.00]Line 2\n[00:00.00]Line 3")
+        assertThat(brokenLrc).isInstanceOf(Lyrics.Plain::class.java)
+    }
+
+    @Test
+    fun `second-unit LyricsPlus timestamps rescale to milliseconds and clockMs parses ms suffix`() {
+        val secondsBody =
+            """
+            {"type":"Line","metadata":{"source":"Musixmatch"},"lyrics":[
+              {"time":10,"duration":5,"text":"Line one"},
+              {"time":15,"duration":5,"text":"Line two"},
+              {"time":20,"duration":5,"text":"Line three"}
+            ]}
+            """.trimIndent()
+        val parsed = parseLyricsPlus(secondsBody) as Lyrics.Synced
+        assertThat(parsed.lines.map { it.startMs }).containsExactly(10_000L, 15_000L, 20_000L).inOrder()
+        assertThat(clockMs("4500ms")).isEqualTo(4_500L)
+        assertThat(clockMs("2m")).isEqualTo(120_000L)
+
+        val truncated =
+            Lyrics.Synced(
+                listOf(
+                    com.clibeats.domain.model.LyricLine(1_000L, 2_000L, "A"),
+                    com.clibeats.domain.model.LyricLine(2_000L, 3_000L, "B"),
+                    com.clibeats.domain.model.LyricLine(3_000L, 4_000L, "C"),
+                    com.clibeats.domain.model.LyricLine(4_000L, 5_000L, "D"),
+                ),
+            )
+        assertThat(isBrokenSyncedTiming(truncated, durationSec = 240)).isTrue()
+        assertThat(isBrokenSyncedTiming(parsed, durationSec = 30)).isFalse()
+    }
 }

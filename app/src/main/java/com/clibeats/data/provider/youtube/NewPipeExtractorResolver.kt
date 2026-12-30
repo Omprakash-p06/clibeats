@@ -10,6 +10,7 @@
 package com.clibeats.data.provider.youtube
 
 import com.clibeats.data.provider.api.InnerTubeSessionManager
+import com.clibeats.data.provider.dto.UserLocale
 import com.clibeats.di.NetworkModule
 import com.clibeats.domain.model.MEDIUM_MAX_BPS
 import com.clibeats.domain.model.StreamTier
@@ -30,6 +31,8 @@ import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.services.youtube.PoTokenProvider
 import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager
 import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor
@@ -104,6 +107,8 @@ class NewPipeExtractorResolver
                             }
                         }
                     },
+                    Localization(UserLocale.hl, UserLocale.gl),
+                    ContentCountry(UserLocale.gl),
                 )
                 installPoTokenProvider()
             }
@@ -317,8 +322,8 @@ class NewPipeExtractorResolver
 
         /**
          * Fallback search through NewPipeExtractor when `music.youtube.com` InnerTube search is
-         * rejected or rate-limited (HTTP 403/429). Queries `www.youtube.com` (`emptyList()` filter,
-         * separate domain and rate-limit bucket) first so we never re-hammer `music.youtube.com`.
+         * rejected or rate-limited (HTTP 403/429). Tries `music_songs` first for music accuracy,
+         * then `music_videos`, and finally generic YouTube filtered to song-length clips.
          */
         suspend fun searchMusic(
             query: String,
@@ -329,20 +334,29 @@ class NewPipeExtractorResolver
                 ensureInitialized()
                 val filters =
                     if (songsOnly) {
-                        listOf(emptyList(), listOf("music_songs"), listOf("music_videos"))
+                        listOf(listOf("music_songs"), listOf("music_videos"), emptyList())
                     } else {
-                        listOf(emptyList(), listOf("music_videos"))
+                        listOf(listOf("music_videos"), emptyList())
                     }
                 for (filter in filters) {
                     val found =
                         runCatching {
                             val extractor = ServiceList.YouTube.getSearchExtractor(query, filter, "")
                             extractor.fetchPage()
-                            extractor.initialPage.items
-                                .filterIsInstance<StreamInfoItem>()
-                                .mapNotNull { item -> item.toDomainTrack(isVideo = filter == listOf("music_videos")) }
-                                .distinctBy { it.id }
-                                .take(limit)
+                            val raw =
+                                extractor.initialPage.items
+                                    .filterIsInstance<StreamInfoItem>()
+                                    .mapNotNull { item ->
+                                        item.toDomainTrack(isVideo = filter != listOf("music_songs"))
+                                    }
+                                    .distinctBy { it.id }
+                            val filtered =
+                                if (filter.isEmpty()) {
+                                    raw.filter { it.durationMs in MIN_SONG_MS..MAX_SONG_MS }.ifEmpty { raw }
+                                } else {
+                                    raw
+                                }
+                            filtered.take(limit)
                         }.onFailure { if (it is CancellationException) throw it }.getOrNull()
                     if (!found.isNullOrEmpty()) return@withContext found
                 }
@@ -423,6 +437,8 @@ class NewPipeExtractorResolver
             const val EXTRACTOR_PING_SECONDS = 5L
             const val EXTRACTOR_CALL_TIMEOUT_SECONDS = 6L
             const val PO_TOKEN_BRIDGE_TIMEOUT_MS = 6_000L
+            const val MIN_SONG_MS = 30_000L
+            const val MAX_SONG_MS = 15 * 60_000L
             val VISITOR_DATA_REGEX = Regex("""Cg[A-Za-z0-9_%-]{40,}""")
             val VIDEO_ID_PARAM = Regex("""[?&]v=([A-Za-z0-9_-]{11})""")
             val SHORT_VIDEO_ID = Regex("""youtu\.be/([A-Za-z0-9_-]{11})""")

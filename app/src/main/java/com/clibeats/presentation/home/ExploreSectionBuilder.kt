@@ -17,7 +17,6 @@ import com.clibeats.domain.repository.HistoryRepository
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
-import java.time.LocalDate
 
 internal data class BuiltExplore(
     val section: ExploreSection,
@@ -66,13 +65,14 @@ internal object ExploreSectionBuilder {
                     ?.firstOrNull { it.title.equals("On repeat", ignoreCase = true) }
                     ?.songs
                     .orEmpty()
-            val candidateSeeds = (onRepeat + recentOnline).distinctBy { it.id }.take(MAX_SEEDS)
+            // Put the most recently played online tracks first so "Because you listen to…" updates
+            // dynamically as the user plays new songs, rotating through seeds on pull-to-refresh.
+            val candidateSeeds = (recentOnline + onRepeat).distinctBy { it.id }.take(MAX_SEEDS)
             val recentExclude = recentOnline.take(RECENT_EXCLUDE_COUNT).mapTo(HashSet()) { it.id }
 
-            val dayOffset = LocalDate.now().toEpochDay().toInt() + reshuffle
             val primarySeed =
                 candidateSeeds.takeIf { it.isNotEmpty() }?.let { seeds ->
-                    seeds[Math.floorMod(dayOffset, seeds.size)]
+                    seeds[Math.floorMod(reshuffle, seeds.size)]
                 }
             val secondarySeed =
                 if (signedIn) {

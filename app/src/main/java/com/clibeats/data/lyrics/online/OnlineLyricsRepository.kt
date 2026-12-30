@@ -412,6 +412,8 @@ class OnlineLyricsRepository
                 return if (row.plainLyrics == NOT_FOUND_MARK) null to row.fetchedAt else null
             }
             val lyrics = runCatching { json.decodeFromString(Lyrics.serializer(), row.syncedLrc) }.getOrNull()
+            // Discard previously cached broken syncs (all-zero or sub-second timelines) so fresh lyrics load.
+            if (lyrics is Lyrics.Synced && isBrokenSyncedTiming(lyrics)) return null
             // Not our format (e.g. raw LRC from v2.7.0's LRCLIB-only lyrics): search again for the best version.
             return lyrics?.let { it to row.fetchedAt }
         }
@@ -536,7 +538,9 @@ class OnlineLyricsRepository
                         if (query.album.isNotBlank()) addQueryParameter("album", query.album)
                         if (query.durationSec > 0) addQueryParameter("duration", query.durationSec.toString())
                     }.build()
-            return get(url.toString())?.let { parseLyricsPlus(it, query.artist) }
+            val parsed = get(url.toString())?.let { parseLyricsPlus(it, query.artist) } ?: return null
+            if (parsed is Lyrics.Synced && isBrokenSyncedTiming(parsed, query.durationSec)) return null
+            return parsed
         }
 
         private suspend fun betterLyrics(query: LyricsQuery): Lyrics? = withPlainTitle(query, ::betterLyricsOnce)

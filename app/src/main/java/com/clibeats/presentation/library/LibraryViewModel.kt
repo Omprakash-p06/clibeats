@@ -87,20 +87,17 @@ class LibraryViewModel
                 .map { name -> GroupSort.entries.firstOrNull { it.name == name } ?: default }
                 .stateIn(viewModelScope, SharingStarted.Eagerly, default)
 
-        /** How Tracks (and folder tracks) are ordered: most recent first by default. */
+        /** How Tracks (and folder tracks) are ordered: A–Z by default, then Recent. */
         val trackSort: StateFlow<TrackSort> =
             (appPreferences?.libraryTrackSort ?: flowOf(null))
-                .map { name -> TrackSort.entries.firstOrNull { it.name == name } ?: TrackSort.RECENT }
-                .stateIn(viewModelScope, SharingStarted.Eagerly, TrackSort.RECENT)
+                .map { name -> TrackSort.entries.firstOrNull { it.name == name } ?: TrackSort.A_TO_Z }
+                .stateIn(viewModelScope, SharingStarted.Eagerly, TrackSort.A_TO_Z)
 
         /** How Artists are ordered (recently played first unless changed; remembered). */
         val artistSort: StateFlow<GroupSort> = sortFlow(appPreferences?.libraryArtistSort)
 
         /** How Albums are ordered (recently played first unless changed; remembered separately). */
         val albumSort: StateFlow<GroupSort> = sortFlow(appPreferences?.libraryAlbumSort)
-
-        /** How Folders are ordered (A–Z by default; remembered separately). */
-        val folderSort: StateFlow<GroupSort> = sortFlow(appPreferences?.libraryFolderSort, default = GroupSort.A_TO_Z)
 
         fun setTrackSort(sort: TrackSort) {
             viewModelScope.launch { appPreferences?.setLibraryTrackSort(sort.name) }
@@ -112,10 +109,6 @@ class LibraryViewModel
 
         fun setAlbumSort(sort: GroupSort) {
             viewModelScope.launch { appPreferences?.setLibrarySort(albums = true, sort.name) }
-        }
-
-        fun setFolderSort(sort: GroupSort) {
-            viewModelScope.launch { appPreferences?.setLibraryFolderSort(sort.name) }
         }
 
         /** Artists / Albums layout (grids, list, details); remembered across launches. */
@@ -176,7 +169,6 @@ class LibraryViewModel
             val trackSort: TrackSort,
             val artistSort: GroupSort,
             val albumSort: GroupSort,
-            val folderSort: GroupSort,
         )
 
         private data class LibrarySources(
@@ -187,7 +179,7 @@ class LibraryViewModel
         )
 
         private val sortsFlow: Flow<SortBundle> =
-            combine(trackSort, artistSort, albumSort, folderSort, ::SortBundle)
+            combine(trackSort, artistSort, albumSort, ::SortBundle)
 
         @OptIn(ExperimentalCoroutinesApi::class)
         private val sourcesFlow: Flow<LibrarySources> =
@@ -217,7 +209,7 @@ class LibraryViewModel
                         localPlaylists = sources.localPlaylists,
                         playCounts = counts,
                         lastPlayed = last,
-                        folderSort = sorts.folderSort,
+                        folderSort = GroupSort.A_TO_Z,
                         trackSort = sorts.trackSort,
                     )
                 val emptyForMode =

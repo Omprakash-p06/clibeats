@@ -29,37 +29,87 @@ private const val MS_PER_SECOND = 1000L
 
 /**
  * Parse InnerTube search response into a list of Track domain objects.
- * Navigation through the JSON tree is fully null-safe.
- * Tracks missing a videoId are skipped.
+ * Extracts YouTube Music's "Top result" (`musicCardShelfRenderer`) first, then playable track rows
+ * from `musicShelfRenderer` ("Songs" before "Videos", skipping non-playable Artist/Album/Playlist shelves).
+ * Navigation through the JSON tree is fully null-safe; tracks missing a videoId are skipped.
  */
 fun SearchResponse.toTrackList(): List<Track> {
     val contents = this.contents ?: return emptyList()
-
-    // Navigate: contents → tabbedSearchResultsRenderer → tabs[0] → tabRenderer
-    //          → content → sectionListRenderer → contents[*]
-    //          → musicShelfRenderer → contents[*] → musicResponsiveListItemRenderer
-    val tabs = contents.nav("tabbedSearchResultsRenderer", "tabs") ?: return emptyList()
-    val tabContent =
-        tabs.safeArray()?.getOrNull(0)
-            ?.nav("tabRenderer", "content") ?: return emptyList()
-
     val shelves =
-        tabContent.nav("sectionListRenderer", "contents")
+        contents
+            .nav("tabbedSearchResultsRenderer", "tabs")
+            ?.safeArray()
+            ?.getOrNull(0)
+            ?.nav("tabRenderer", "content", "sectionListRenderer", "contents")
             ?.safeArray() ?: return emptyList()
 
-    val tracks = mutableListOf<Track>()
-    for (shelf in shelves) {
-        val items =
-            shelf.nav("musicShelfRenderer", "contents")
-                ?.safeArray() ?: continue
+    val topResultTracks = mutableListOf<Track>()
+    val songShelfTracks = mutableListOf<Track>()
+    val otherShelfTracks = mutableListOf<Track>()
 
-        for (item in items) {
-            val renderer = item.nav("musicResponsiveListItemRenderer") ?: continue
-            val track = renderer.parseTrack() ?: continue
-            tracks.add(track)
+    for (shelf in shelves) {
+        shelf.nav("musicCardShelfRenderer")?.let { topResultTracks += it.parseCardShelfTracks() }
+        shelf.nav("musicShelfRenderer")?.let { musicShelf ->
+            val target = if (musicShelf.isSongsShelf()) songShelfTracks else otherShelfTracks
+            target += musicShelf.parseMusicShelfTracks()
         }
     }
+    return (topResultTracks + songShelfTracks + otherShelfTracks).distinctBy { it.id }
+}
+
+private fun JsonElement.parseCardShelfTracks(): List<Track> {
+    val tracks = mutableListOf<Track>()
+    parseTopResultCard()?.let { tracks += it }
+    nav("contents")?.safeArray().orEmpty().mapNotNullTo(tracks) {
+        it.nav("musicResponsiveListItemRenderer")?.parseTrack()
+    }
     return tracks
+}
+
+private fun JsonElement.isSongsShelf(): Boolean {
+    val title =
+        nav("title", "runs")?.safeArray().orEmpty()
+            .mapNotNull { it.nav("text")?.safeString() }
+            .joinToString("")
+            .trim()
+    return title.isEmpty() || title.equals("Songs", ignoreCase = true)
+}
+
+private fun JsonElement.parseMusicShelfTracks(): List<Track> =
+    nav("contents")?.safeArray().orEmpty().mapNotNull {
+        it.nav("musicResponsiveListItemRenderer")?.parseTrack()
+    }
+
+private fun JsonElement.parseTopResultCard(): Track? {
+    val titleRuns = nav("title", "runs")?.safeArray().orEmpty()
+    val title = titleRuns.mapNotNull { it.nav("text")?.safeString() }.joinToString("").trim()
+    if (title.isBlank()) return null
+    val videoId =
+        nav("onTap", "watchEndpoint", "videoId")?.safeString()
+            ?: titleRuns.firstOrNull()?.nav("navigationEndpoint", "watchEndpoint", "videoId")?.safeString()
+            ?: return null
+    val subtitleRuns = nav("subtitle", "runs")?.safeArray().orEmpty().mapNotNull { it.nav("text")?.safeString() }
+    val subtitle = parseSubtitle(subtitleRuns)
+    val artworkUrl =
+        nav("thumbnail", "musicThumbnailRenderer", "thumbnail", "thumbnails")
+            ?.safeArray()
+            ?.mapNotNull { it.nav("url")?.safeString() }
+            ?.lastOrNull()
+    val videoType =
+        nav("onTap", "watchEndpoint", "watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig")
+            ?.nav("musicVideoType")?.safeString()
+            ?: findAll(this, "musicVideoType").firstOrNull()?.safeString()
+    return Track(
+        id = videoId,
+        title = title,
+        artist = subtitle.artist,
+        album = subtitle.album,
+        durationMs = parseDurationMs(subtitle.duration),
+        artworkUrl = artworkUrl,
+        streamUrl = null,
+        providerId = PROVIDER_ID,
+        isVideo = videoType?.let(::isVideoType) == true,
+    )
 }
 
 /** An album, single or EP from an albums search. Its page lists every track with its video id. */

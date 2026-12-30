@@ -276,15 +276,12 @@ internal fun PlaylistBrowser(
                 item(key = "new") { NewPlaylistTile(onClick = onCreateClick) }
             }
         }
-        if (files.isNotEmpty() || filter == PlaylistFilter.LOCAL_M3U) {
+        if (files.isNotEmpty()) {
             header(
                 "local_h",
                 "LOCAL PLAYLISTS · ${files.size}",
                 onReorder = if (local.size > 1) ({ orderingLocal = true }) else null,
             )
-            item(key = "local_hint", span = fullSpan) {
-                Hint("Read from M3U/PLS files in your music folder. Rescan in Settings → Local Music.")
-            }
             entries(files, viewMode)
         }
         if (filter == PlaylistFilter.ALL && isYouTubeSignedIn) {

@@ -44,7 +44,14 @@ object LrcParser {
         }
         if (timed.isEmpty()) return plainLyrics(plain)
         // A positive offset shows the lyrics sooner.
-        return Lyrics.Synced(buildLines(timed, offsetMs))
+        val built = buildLines(timed, offsetMs)
+        val nonBlank = built.filter { it.text.isNotBlank() }
+        // Guard against corrupt LRCs where every line has the exact same timestamp (e.g. [00:00.00]),
+        // which would otherwise snap the lyrics view straight to the last line.
+        if (nonBlank.size >= 2 && nonBlank.map { it.startMs }.distinct().size < 2) {
+            return plainLyrics(built.map { it.text })
+        }
+        return Lyrics.Synced(built)
     }
 
     private class Pending(

@@ -40,24 +40,24 @@ data class AlbumGroup(
     val key: String get() = "${title.lowercase()}|${artist.lowercase()}"
 }
 
-/** How Tracks (and tracks inside a Folder) are ordered. */
+/** How Tracks (and tracks inside a Folder) are ordered: A–Z default, then Recent. */
 enum class TrackSort(
     val label: String,
 ) {
-    RECENT("RECENT"),
     A_TO_Z("A–Z"),
+    RECENT("RECENT"),
     ARTIST("ARTIST"),
     MOST_PLAYED("PLAYS"),
 }
 
-/** How Artists, Albums, and Folders are ordered. */
+/** How Artists and Albums are ordered: Recent, A–Z, Most Played, Most Songs. */
 enum class GroupSort(
     val label: String,
 ) {
     RECENT("RECENT"),
+    A_TO_Z("A–Z"),
     MOST_PLAYED("MOST PLAYED"),
     MOST_SONGS("MOST SONGS"),
-    A_TO_Z("A–Z"),
 }
 
 /** Tracks loaded live for an `.m3u` / `.m3u8` / `.pls` playlist opened from inside a local folder. */
