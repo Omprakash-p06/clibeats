@@ -160,4 +160,59 @@ class StreamResolverTest {
 
             verify(providerRegistry, never()).getProvider(any())
         }
+
+    @Test
+    fun `bot check failure throws BotCheckFailed without triggering metadata fallback search storm`() =
+        runTest {
+            whenever(providerRegistry.getProvider("youtube_music")).thenReturn(provider)
+            val botError = com.clibeats.domain.model.PlaybackException.BotCheckFailed("Sign in to confirm")
+            whenever(provider.stream("yt1")).thenReturn(
+                ProviderResult.Error(message = "Sign in to confirm", cause = botError),
+            )
+
+            var caught: Throwable? = null
+            try {
+                resolver.resolve(track(id = "yt1"))
+            } catch (t: Throwable) {
+                caught = t
+            }
+
+            assertThat(caught).isInstanceOf(com.clibeats.domain.model.PlaybackException.BotCheckFailed::class.java)
+            verify(provider, never()).search(any(), any())
+        }
+
+    @Test
+    fun `isResolving reports active in-flight stream lookup and clears on completion`() =
+        runTest {
+            whenever(providerRegistry.getProvider("youtube_music")).thenReturn(provider)
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            whenever(provider.stream("yt1")).doSuspendableAnswer {
+                started.complete(Unit)
+                release.await()
+                ProviderResult.Success("https://example.org/ok")
+            }
+
+            val job = async { resolver.resolve(track(id = "yt1")) }
+            started.await()
+            assertThat(resolver.isResolving("yt1")).isTrue()
+            release.complete(Unit)
+            assertThat(job.await().streamUrl).isEqualTo("https://example.org/ok")
+            assertThat(resolver.isResolving("yt1")).isFalse()
+        }
+
+    @Test
+    fun `PlayerMediaBridge treats StreamBotCheckFailed as non-retryable and extracts message`() {
+        val botCause = StreamBotCheckFailed("YouTube asked to verify this network")
+        val mediaError =
+            androidx.media3.common.PlaybackException(
+                "load failed",
+                botCause,
+                androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            )
+
+        assertThat(PlayerMediaBridge.isRetryableError(mediaError)).isFalse()
+        assertThat(PlayerMediaBridge.botCheckFailureMessage(mediaError))
+            .isEqualTo("YouTube asked to verify this network")
+    }
 }

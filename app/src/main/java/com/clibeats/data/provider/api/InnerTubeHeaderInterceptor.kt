@@ -2,6 +2,8 @@
 
 package com.clibeats.data.provider.api
 
+import com.clibeats.data.auth.SapisidAuth
+import com.clibeats.data.auth.YouTubeAuthStore
 import com.clibeats.data.provider.dto.UserLocale
 import okhttp3.Interceptor
 import okhttp3.Response
@@ -13,36 +15,15 @@ class InnerTubeHeaderInterceptor
     @Inject
     constructor(
         private val sessionManager: InnerTubeSessionManager? = null,
+        private val authStore: YouTubeAuthStore? = null,
     ) : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {
             val original = chain.request()
             val builder = original.newBuilder()
-            val isWebRemixCall = original.header("User-Agent") == null
-
-            if (isWebRemixCall) {
-                val clientVersion =
-                    sessionManager?.currentClientVersion() ?: InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION
-                builder.header("User-Agent", InnerTubeSessionManager.WEB_REMIX_USER_AGENT)
-                if (original.header("X-YouTube-Client-Name") == null) {
-                    builder.header("X-YouTube-Client-Name", InnerTubeSessionManager.WEB_REMIX_CLIENT_ID)
-                }
-                if (original.header("X-YouTube-Client-Version") == null) {
-                    builder.header("X-YouTube-Client-Version", clientVersion)
-                }
-                if (original.header("X-Goog-Visitor-Id") == null) {
-                    sessionManager?.currentVisitorData()?.let { visitor ->
-                        builder.header("X-Goog-Visitor-Id", visitor)
-                    }
-                }
-                if (original.header("X-Origin") == null) {
-                    builder.header("X-Origin", InnerTubeSessionManager.MUSIC_ORIGIN)
-                }
-                if (original.header("Origin") == null) {
-                    builder.header("Origin", InnerTubeSessionManager.MUSIC_ORIGIN)
-                }
-                if (original.header("Referer") == null) {
-                    builder.header("Referer", InnerTubeSessionManager.MUSIC_REFERER)
-                }
+            val forceAnonymous = original.header(ANONYMOUS_HEADER) != null
+            if (forceAnonymous) builder.removeHeader(ANONYMOUS_HEADER)
+            if (original.header("User-Agent") == null) {
+                applyWebRemixHeaders(original, builder, forceAnonymous)
             }
             if (original.header("Content-Type") == null) {
                 builder.header("Content-Type", "application/json")
@@ -55,5 +36,48 @@ class InnerTubeHeaderInterceptor
             }
 
             return chain.proceed(builder.build())
+        }
+
+        private fun applyWebRemixHeaders(
+            original: okhttp3.Request,
+            builder: okhttp3.Request.Builder,
+            forceAnonymous: Boolean,
+        ) {
+            val auth = if (forceAnonymous) null else authStore?.currentSession()
+            val clientVersion =
+                auth?.clientVersion
+                    ?: sessionManager?.currentClientVersion()
+                    ?: InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION
+            builder.header("User-Agent", InnerTubeSessionManager.WEB_REMIX_USER_AGENT)
+            builder.headerIfAbsent(original, "X-YouTube-Client-Name", InnerTubeSessionManager.WEB_REMIX_CLIENT_ID)
+            builder.headerIfAbsent(original, "X-YouTube-Client-Version", clientVersion)
+            val visitor = auth?.visitorData ?: sessionManager?.currentVisitorData()
+            visitor?.let { builder.headerIfAbsent(original, "X-Goog-Visitor-Id", it) }
+            builder.headerIfAbsent(original, "X-Origin", InnerTubeSessionManager.MUSIC_ORIGIN)
+            builder.headerIfAbsent(original, "Origin", InnerTubeSessionManager.MUSIC_ORIGIN)
+            builder.headerIfAbsent(original, "Referer", InnerTubeSessionManager.MUSIC_REFERER)
+            if (auth != null) {
+                builder.header("Cookie", auth.cookie)
+                builder.header("X-Goog-AuthUser", auth.authUser)
+                auth.pageId?.let { builder.header("X-Goog-PageId", it) }
+                SapisidAuth.sapisidFrom(auth.cookie)?.let { sapisid ->
+                    builder.header(
+                        "Authorization",
+                        SapisidAuth.sapisidHash(sapisid, InnerTubeSessionManager.MUSIC_ORIGIN),
+                    )
+                }
+            }
+        }
+
+        private fun okhttp3.Request.Builder.headerIfAbsent(
+            original: okhttp3.Request,
+            name: String,
+            value: String,
+        ) {
+            if (original.header(name) == null) header(name, value)
+        }
+
+        companion object {
+            const val ANONYMOUS_HEADER = "X-CliBeats-Anonymous"
         }
     }

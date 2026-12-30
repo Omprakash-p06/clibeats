@@ -21,6 +21,11 @@ interface InnerTubeApi {
         @Body body: SearchRequest,
     ): SearchResponse
 
+    @POST("account/account_menu")
+    suspend fun accountMenu(
+        @Body body: BrowseRequest,
+    ): JsonElement
+
     @POST("browse")
     suspend fun browse(
         @Body body: BrowseRequest,

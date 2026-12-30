@@ -80,6 +80,11 @@ fun PlaylistScreen(
     val trackActions: TrackActionsViewModel = hiltViewModel()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val viewMode by viewModel.viewMode.collectAsStateWithLifecycle()
+    val isYouTubeSignedIn by viewModel.isYouTubeSignedIn.collectAsStateWithLifecycle()
+    val youTubePlaylists by viewModel.youTubePlaylists.collectAsStateWithLifecycle()
+    val youTubePlaylistsLoading by viewModel.youTubePlaylistsLoading.collectAsStateWithLifecycle()
+    val youTubePlaylistsError by viewModel.youTubePlaylistsError.collectAsStateWithLifecycle()
+    val openedYouTube by viewModel.openedYouTube.collectAsStateWithLifecycle()
     // Here, not in the list: opening a playlist removes the list, and coming back should land where you were.
     val browserGridState = rememberLazyGridState()
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -116,6 +121,7 @@ fun PlaylistScreen(
     LaunchedEffect(showGridRequested) {
         if (showGridRequested) {
             viewModel.selectPlaylist(null)
+            viewModel.closeYouTubePlaylist()
             onShowGridHandled()
         }
     }
@@ -124,6 +130,25 @@ fun PlaylistScreen(
             showCreateDialog = true
             onCreateDialogHandled()
         }
+    }
+
+    // An opened YouTube Music playlist renders over the browser; Back returns to the exact scroll spot.
+    openedYouTube?.let { ytCollection ->
+        com.clibeats.presentation.home.OpenedCollectionView(
+            opened = ytCollection,
+            onBack = viewModel::closeYouTubePlaylist,
+            onPlay = viewModel::playPlaylist,
+            onRetry = { viewModel.openYouTubePlaylist(ytCollection.item) },
+            onSave = viewModel::saveYouTubePlaylistLocally,
+            trackActions = trackActions,
+            playingTrackId = playingId,
+            downloadedIds = downloadedIds,
+            onSongMenu = { addToPlaylistTrack = it },
+        )
+        addToPlaylistTrack?.let { track ->
+            SongActionsSheet(track = track, onDismiss = { addToPlaylistTrack = null })
+        }
+        return
     }
 
     Column(
@@ -295,6 +320,12 @@ fun PlaylistScreen(
                             onPlayPinned = { viewModel.playNow(null, pinned = it) },
                             gridState = browserGridState,
                             onPlaylistOrderChange = viewModel::setPlaylistOrder,
+                            isYouTubeSignedIn = isYouTubeSignedIn,
+                            youTubePlaylists = youTubePlaylists,
+                            youTubePlaylistsLoading = youTubePlaylistsLoading,
+                            youTubePlaylistsError = youTubePlaylistsError,
+                            onYouTubePlaylistClick = viewModel::openYouTubePlaylist,
+                            onRefreshYouTubePlaylists = viewModel::refreshYouTubePlaylists,
                         )
                 }
             }

@@ -48,7 +48,7 @@ class SearchViewModel
         private val providerRegistry: ProviderRegistry,
         private val appPreferences: AppPreferences,
         private val playbackRepository: PlaybackRepository,
-        private val streamResolver: StreamResolver? = null,
+        @Suppress("UnusedPrivateProperty") private val streamResolver: StreamResolver? = null,
         private val homeFeedRepository: HomeFeedRepository? = null,
         private val playlistRepository: PlaylistRepository? = null,
         private val notices: Notices = Notices(),
@@ -142,15 +142,6 @@ class SearchViewModel
         private var openJob: Job? = null
 
         init {
-            if (streamResolver != null) {
-                viewModelScope.launch {
-                    recentSearches.collect { recent ->
-                        if (recent.isNotEmpty()) {
-                            streamResolver.warmTracks(recent, WARM_RECENT_COUNT)
-                        }
-                    }
-                }
-            }
             network?.connections?.let { connections ->
                 viewModelScope.launch {
                     connections.drop(1).collect {
@@ -236,7 +227,7 @@ class SearchViewModel
                 homeFeedRepository?.let { repo ->
                     openJob =
                         _opened.loadCollection(viewModelScope, repo, network, item) {
-                            streamResolver?.warmTracks(it, WARM_RECENT_COUNT)
+                            // Avoid speculative multi-track /player warmups to prevent carrier-IP rate limits.
                         }
                 }
             }

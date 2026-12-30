@@ -80,11 +80,26 @@ internal class ExploreActions(
     val rowState: ((String) -> LazyListState)? = null,
 )
 
+/** The 4 quick discovery tiles (New releases, Charts, Daily Mix, Languages) shown right below Recently Played. */
+internal fun LazyListScope.browseDiscoverBoxes(
+    explore: ExploreSection,
+    languagesLabel: String,
+    actions: ExploreActions,
+) {
+    item(key = "explore_browse_discover") {
+        BrowseDiscoverSection(
+            explore = explore,
+            languagesLabel = languagesLabel,
+            actions = actions,
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+    }
+}
+
 @Suppress("LongParameterList")
-internal fun LazyListScope.exploreSection(
+internal fun LazyListScope.exploreRecommendations(
     explore: ExploreSection,
     playingTrackId: String?,
-    languagesLabel: String,
     actions: ExploreActions,
 ) {
     if (explore.artistsForYou.isNotEmpty()) {
@@ -120,15 +135,6 @@ internal fun LazyListScope.exploreSection(
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
-    }
-
-    item(key = "explore_browse_discover") {
-        BrowseDiscoverSection(
-            explore = explore,
-            languagesLabel = languagesLabel,
-            actions = actions,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
@@ -496,7 +502,7 @@ private fun BrowseDiscoverSection(
             )
             DiscoverTile(
                 title = "Charts & Top 50",
-                subtitle = "Daily cached hits",
+                subtitle = explore.topChartCollection?.title ?: "YouTube & top charts",
                 icon = Icons.AutoMirrored.Outlined.TrendingUp,
                 tint = Color(0xFF4ADE80),
                 modifier = Modifier.weight(1f),

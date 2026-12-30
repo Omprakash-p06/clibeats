@@ -182,4 +182,59 @@ class YouTubeMusicProviderTest {
             assertThat(result).isInstanceOf(ProviderResult.Success::class.java)
             assertThat((result as ProviderResult.Success).data).containsExactly(fallbackTrack)
         }
+
+    @Test
+    fun `HTTP 429 enters cooldown and routes subsequent searches directly to fallback without re-hitting API`() =
+        runTest {
+            val http429 =
+                retrofit2.HttpException(
+                    retrofit2.Response.error<SearchResponse>(
+                        429,
+                        "Too Many Requests".toResponseBody(null),
+                    ),
+                )
+            val fallbackTrack =
+                com.clibeats.domain.model.Track(
+                    id = "xyz98765432",
+                    title = "Starboy",
+                    artist = "The Weeknd",
+                    album = "",
+                    durationMs = 230_000L,
+                    artworkUrl = null,
+                    streamUrl = null,
+                    providerId = "youtube_music",
+                )
+            whenever(api.search(any())).thenThrow(http429)
+            whenever(newPipeExtractorResolver.searchMusic(any(), any(), any())).thenReturn(listOf(fallbackTrack))
+
+            val first = provider.search("Starboy")
+            assertThat((first as ProviderResult.Success).data).containsExactly(fallbackTrack)
+
+            // Second distinct query during cooldown uses fallback directly without hitting api.search again.
+            val second = provider.search("After Hours")
+            assertThat((second as ProviderResult.Success).data).containsExactly(fallbackTrack)
+            org.mockito.kotlin.verify(api, org.mockito.kotlin.times(1)).search(any())
+        }
+
+    @Test
+    fun `stream classifies LOGIN_REQUIRED bot checks as BotCheckFailed with actionable message`() =
+        runTest {
+            whenever(api.player(any(), anyOrNull())).thenReturn(
+                PlayerResponse(
+                    playabilityStatus =
+                        com.clibeats.data.provider.dto.PlayabilityStatus(
+                            status = "LOGIN_REQUIRED",
+                            reason = "Sign in to confirm you're not a bot",
+                        ),
+                    streamingData = null,
+                ),
+            )
+
+            val result = provider.stream("botCheckedId")
+
+            assertThat(result).isInstanceOf(ProviderResult.Error::class.java)
+            val err = result as ProviderResult.Error
+            assertThat(err.cause).isInstanceOf(com.clibeats.domain.model.PlaybackException.BotCheckFailed::class.java)
+            assertThat(err.message).contains("Settings")
+        }
 }

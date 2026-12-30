@@ -247,7 +247,7 @@ class LongRunningSessionTest {
             enqueueVisitorResponse("BOOT_VD_1")
             enqueueVisitorResponse("VD_1")
             h.vm.onQueryChange("first query")
-            advanceTimeBy(350L)
+            advanceTimeBy(500L)
             val phase1 = awaitUiState(h.vm) { it is SearchUiState.Success && !it.onlineLoading }
             assertThat(phase1).isInstanceOf(SearchUiState.Success::class.java)
             assertThat(h.session.currentVisitorData()).isEqualTo("VD_1")
@@ -257,7 +257,7 @@ class LongRunningSessionTest {
             enqueueVisitorResponse("VD_RETRY")
             searchServer.enqueue(MockResponse().setResponseCode(403))
             h.vm.onQueryChange("Nod krai")
-            advanceTimeBy(350L)
+            advanceTimeBy(500L)
             val degraded =
                 awaitUiState(h.vm) { state ->
                     state is SearchUiState.Success && !state.onlineLoading && state.onlineError != null
@@ -271,7 +271,7 @@ class LongRunningSessionTest {
             // Phase 4: HTTP 429 then HTTP 503 then manual Retry recovers cleanly on same singletons.
             searchServer.enqueue(MockResponse().setResponseCode(429))
             h.vm.onQueryChange("second query")
-            advanceTimeBy(350L)
+            advanceTimeBy(500L)
             val after429 = awaitUiState(h.vm) { it is SearchUiState.Error } as SearchUiState.Error
             assertThat(after429.message).contains("429")
 

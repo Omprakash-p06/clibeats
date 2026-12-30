@@ -40,9 +40,19 @@ internal fun LazyListScope.homeFeed(
     explore: ExploreSection = ExploreSection(),
     exploreActions: ExploreActions? = null,
 ) {
+    val showQuickBoxes = exploreActions != null && languagesLabel != null
     if (suggestLanguages) item(key = "languages_hint") { LanguageHintCard(actions) }
-    if (moods.isNotEmpty() || languagesLabel != null) {
-        item(key = "moods") { LanguageChipsRow(moods, selectedMood, actions, languagesLabel) }
+    // Show the 4 quick discovery tiles (including Languages) right below Recently Played so Languages isn't repeated.
+    if (showQuickBoxes) {
+        browseDiscoverBoxes(
+            explore = explore,
+            languagesLabel = languagesLabel.orEmpty(),
+            actions = exploreActions!!,
+        )
+    }
+    val chipLanguagesLabel = if (showQuickBoxes) null else languagesLabel
+    if (moods.isNotEmpty() || chipLanguagesLabel != null) {
+        item(key = "moods") { LanguageChipsRow(moods, selectedMood, actions, chipLanguagesLabel) }
     }
     when (state) {
         FeedState.Loading -> item(key = "feed_loading") { FeedMessage("Loading your Explore feed…", busy = true) }
@@ -52,23 +62,22 @@ internal fun LazyListScope.homeFeed(
                 FeedMessage("Couldn't load $mood. Check the connection or pick another.")
             }
         is FeedState.Loaded -> {
-            val showExplore = selectedMood == null && exploreActions != null && !explore.isEmpty
-            if (showExplore) {
-                exploreSection(
+            val showExploreRecs = selectedMood == null && exploreActions != null && !explore.isEmpty
+            if (showExploreRecs) {
+                exploreRecommendations(
                     explore = explore,
                     playingTrackId = playingTrackId,
-                    languagesLabel = languagesLabel.orEmpty(),
                     actions = exploreActions!!,
                 )
             }
-            val hideDuplicateArtists = showExplore && explore.artistsForYou.isNotEmpty()
+            val hideDuplicateArtists = showExploreRecs && explore.artistsForYou.isNotEmpty()
             val visibleShelves =
                 if (hideDuplicateArtists) {
                     state.feed.shelves.filterNot { it.title.equals("Your top artists", ignoreCase = true) }
                 } else {
                     state.feed.shelves
                 }
-            if (visibleShelves.isEmpty() && !showExplore && emptyText != null) {
+            if (visibleShelves.isEmpty() && !showExploreRecs && emptyText != null) {
                 item(key = "feed_empty") { FeedMessage(emptyText) }
             }
             visibleShelves.forEachIndexed { index, shelf ->

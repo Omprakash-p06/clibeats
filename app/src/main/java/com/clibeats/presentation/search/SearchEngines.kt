@@ -19,12 +19,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val SEARCH_MIN_QUERY_LENGTH = 2
-internal const val ONLINE_SEARCH_DEBOUNCE_MS = 300L
-internal const val ONLINE_PLAYLIST_DEBOUNCE_MS = 380L
+internal const val ONLINE_SEARCH_DEBOUNCE_MS = 450L
+internal const val ONLINE_PLAYLIST_DEBOUNCE_MS = 480L
 private const val ONLINE_SEARCH_TIMEOUT_MS = 20_000L
-private const val WARMUP_SETTLE_MS = 900L
-private const val WARM_TRACKS_COUNT = 3
-private const val WARM_PREBUFFER_COUNT = 1
 
 internal data class LocalTrackSnapshot(
     val query: String = "",
@@ -106,7 +103,7 @@ internal class LocalSearchEngine(
 internal class OnlineSearchEngine(
     private val scope: CoroutineScope,
     private val onlineProvider: MusicProvider?,
-    private val streamResolver: StreamResolver?,
+    @Suppress("UnusedPrivateProperty") private val streamResolver: StreamResolver?,
 ) {
     private val _state = MutableStateFlow(OnlineTrackSnapshot())
     val state: StateFlow<OnlineTrackSnapshot> = _state.asStateFlow()
@@ -114,7 +111,6 @@ internal class OnlineSearchEngine(
 
     private var activeQuery: String = ""
     private var searchJob: Job? = null
-    private var warmupJob: Job? = null
 
     fun search(
         query: String,
@@ -123,7 +119,6 @@ internal class OnlineSearchEngine(
     ) {
         activeQuery = query
         searchJob?.cancel()
-        warmupJob?.cancel()
         val provider = onlineProvider
         if (query.length < SEARCH_MIN_QUERY_LENGTH || provider == null) {
             _state.value = OnlineTrackSnapshot(query = query, completed = true)
@@ -159,14 +154,11 @@ internal class OnlineSearchEngine(
         }
     }
 
-    fun cancelWarmup() {
-        warmupJob?.cancel()
-    }
+    fun cancelWarmup() = Unit
 
     fun clear() {
         activeQuery = ""
         searchJob?.cancel()
-        warmupJob?.cancel()
         _state.value = OnlineTrackSnapshot()
     }
 
@@ -185,7 +177,6 @@ internal class OnlineSearchEngine(
                         completed = true,
                         error = null,
                     )
-                scheduleSettledWarmup(query, result.data)
             }
             is ProviderResult.Error -> {
                 _state.value =
@@ -209,21 +200,6 @@ internal class OnlineSearchEngine(
             }
             is ProviderResult.Loading -> Unit
         }
-    }
-
-    private fun scheduleSettledWarmup(
-        query: String,
-        tracks: List<Track>,
-    ) {
-        val resolver = streamResolver ?: return
-        if (tracks.isEmpty()) return
-        warmupJob?.cancel()
-        warmupJob =
-            scope.launch {
-                delay(WARMUP_SETTLE_MS)
-                if (activeQuery != query) return@launch
-                resolver.warmTracks(tracks, count = WARM_TRACKS_COUNT, prebufferCount = WARM_PREBUFFER_COUNT)
-            }
     }
 }
 

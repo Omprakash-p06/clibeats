@@ -42,6 +42,9 @@ class StreamResolver
         private val warmSemaphore = Semaphore(MAX_PARALLEL_WARMUPS)
         private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Track>>()
 
+        /** True while a single-flight remote stream lookup for [trackId] is currently running. */
+        fun isResolving(trackId: String): Boolean = inFlight.keys.any { it.contains(":$trackId:") }
+
         suspend fun resolve(
             track: Track,
             traceId: String = DiagnosticLogger.generateTraceId(),
@@ -140,13 +143,13 @@ class StreamResolver
                     track.copy(streamUrl = result.data)
                 }
                 is ProviderResult.Error -> {
-                    if (!forDownload && track.title.isNotBlank()) {
+                    // Never multiply an IP bot-check block into 3 more search + stream walks.
+                    if (result.cause !is PlaybackException.BotCheckFailed && !forDownload && track.title.isNotBlank()) {
                         resolveFallbackByMetadata(track)?.let { fallbackUrl ->
                             return track.copy(streamUrl = fallbackUrl)
                         }
                     }
-                    DiagnosticLogger.logError(traceId, "STREAM_RESOLUTION_FAILED", result.message)
-                    throw PlaybackException.StreamResolutionFailed(result.message, result.cause)
+                    throw buildResolutionFailure(traceId, result)
                 }
                 else -> {
                     val msg = "Provider result is loading or unhandled"
@@ -155,6 +158,18 @@ class StreamResolver
                 }
             }
         }
+
+        private fun buildResolutionFailure(
+            traceId: String,
+            result: ProviderResult.Error,
+        ): PlaybackException =
+            if (result.cause is PlaybackException.BotCheckFailed) {
+                DiagnosticLogger.logError(traceId, "BOT_CHECK_FAILED", result.message)
+                PlaybackException.BotCheckFailed(result.message, result.cause)
+            } else {
+                DiagnosticLogger.logError(traceId, "STREAM_RESOLUTION_FAILED", result.message)
+                PlaybackException.StreamResolutionFailed(result.message, result.cause)
+            }
 
         /**
          * Ultimate fallback when a track's original ID or local file fails to open: searches
@@ -175,6 +190,9 @@ class StreamResolver
                 val stream = runCatching { yt.stream(candidate.id) }.getOrNull()
                 if (stream is ProviderResult.Success && stream.data.isNotBlank()) {
                     return stream.data
+                }
+                if (stream is ProviderResult.Error && stream.cause is PlaybackException.BotCheckFailed) {
+                    break
                 }
             }
             return null
@@ -275,6 +293,8 @@ class StreamResolver
             prebufferCount: Int = DEFAULT_PREBUFFER_COUNT,
         ) {
             if (networkMonitor?.isOnline?.value == false) return
+            val safeCount = count.coerceAtMost(MAX_WARM_TRACKS)
+            val safePrebuffer = prebufferCount.coerceAtMost(MAX_WARM_PREBUFFER)
             coroutineScope {
                 tracks
                     .asSequence()
@@ -282,7 +302,7 @@ class StreamResolver
                         track.providerId != LOCAL_PROVIDER_ID &&
                             (track.streamUrl.isNullOrBlank() || isStreamExpired(track.streamUrl))
                     }.distinctBy { it.id }
-                    .take(count)
+                    .take(safeCount)
                     .forEachIndexed { index, track ->
                         launch {
                             warmSemaphore.withPermit {
@@ -291,7 +311,7 @@ class StreamResolver
                                     runCatching { resolveAtTier(track, tier) }.getOrNull()
                                         ?: return@withPermit
                                 val url = resolved.streamUrl ?: return@withPermit
-                                if (index < prebufferCount && tier != null) {
+                                if (index < safePrebuffer && tier != null) {
                                     if (!rememberPlaybackBitrate(track, url, tier)) return@withPermit
                                     val ua = userAgentFor(track, url)
                                     runCatching { streamPrebufferer?.prebufferHead(track, url, ua, tier) }
@@ -304,11 +324,13 @@ class StreamResolver
 
         companion object {
             private const val EXPIRY_SAFETY_MS = 60_000L
-            private const val DEFAULT_WARM_COUNT = 5
-            private const val DEFAULT_PREBUFFER_COUNT = 1
-            private const val MAX_PARALLEL_WARMUPS = 2
+            private const val DEFAULT_WARM_COUNT = 1
+            private const val DEFAULT_PREBUFFER_COUNT = 0
+            private const val MAX_WARM_TRACKS = 1
+            private const val MAX_WARM_PREBUFFER = 0
+            private const val MAX_PARALLEL_WARMUPS = 1
             private const val FALLBACK_SEARCH_LIMIT = 5
-            private const val MAX_FALLBACK_CANDIDATES = 3
+            private const val MAX_FALLBACK_CANDIDATES = 2
             private const val LOCAL_PROVIDER_ID = "local"
             private const val YOUTUBE_PROVIDER_ID = "youtube_music"
             private val EXPIRE_PARAM = Regex("""[?&/]expire[=/](\d+)""")

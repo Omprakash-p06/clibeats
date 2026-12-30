@@ -25,11 +25,11 @@ internal data class BuiltExplore(
 )
 
 /**
- * Assembles the personalized bottom Explore section for the online Home screen:
- * - Artists for you (most replayed musicians + Explore artists fallback)
- * - Because you listen to … (dynamic YouTube Music radio recommendations from top seeds)
- * - Fresh finds (unheard secondary-seed recommendations blended with live New Releases)
- * - Browse & Discover shortcuts (New releases, daily-cached Charts & Top 50, Daily Mix, Languages)
+ * Assembles the Explore section for the online Home screen:
+ * - Lean anonymous path: 1 single-page relatedMix, YouTube-only chart shortcut (0 search bursts),
+ *   and lazy New Releases loading on tap.
+ * - Signed-in path: richer Explore discovery (primary + secondary seed mixes, live New Releases,
+ *   YouTube charts first + daily-cached Spotify Top 50).
  */
 internal object ExploreSectionBuilder {
     const val DAILY_MIX_ID = "explore:daily_mix"
@@ -53,6 +53,7 @@ internal object ExploreSectionBuilder {
         forceRefresh: Boolean,
     ): BuiltExplore =
         coroutineScope {
+            val signedIn = homeFeedRepository.isSignedIn
             val recentOnline =
                 runCatching {
                     historyRepository?.getRecentlyPlayedTracksSince(0L, SEED_HISTORY_LIMIT)?.first()
@@ -74,11 +75,15 @@ internal object ExploreSectionBuilder {
                     seeds[Math.floorMod(dayOffset, seeds.size)]
                 }
             val secondarySeed =
-                candidateSeeds.firstOrNull { seed ->
-                    primarySeed != null &&
-                        seed.id != primarySeed.id &&
-                        !seed.artist.equals(primarySeed.artist, ignoreCase = true)
-                } ?: candidateSeeds.firstOrNull { primarySeed != null && it.id != primarySeed.id }
+                if (signedIn) {
+                    candidateSeeds.firstOrNull { seed ->
+                        primarySeed != null &&
+                            seed.id != primarySeed.id &&
+                            !seed.artist.equals(primarySeed.artist, ignoreCase = true)
+                    } ?: candidateSeeds.firstOrNull { primarySeed != null && it.id != primarySeed.id }
+                } else {
+                    null
+                }
 
             val becauseJob =
                 primarySeed?.let { seed ->
@@ -97,16 +102,21 @@ internal object ExploreSectionBuilder {
                     }
                 }
             val discoveryJob =
-                async {
-                    runCatching { homeFeedRepository.exploreDiscovery(languages, forceRefresh) }
-                        .getOrNull() ?: ExploreDiscovery()
+                if (signedIn) {
+                    async {
+                        runCatching { homeFeedRepository.exploreDiscovery(languages) }
+                            .getOrNull() ?: ExploreDiscovery()
+                    }
+                } else {
+                    null
                 }
 
             val becauseTracks = becauseJob?.await().orEmpty()
             val freshRelated = freshRelatedJob?.await().orEmpty()
-            val discovery = discoveryJob.await()
+            val discovery = discoveryJob?.await() ?: ExploreDiscovery()
 
             assemble(
+                signedIn = signedIn,
                 primarySeed = primarySeed,
                 secondarySeed = secondarySeed,
                 becauseTracks = becauseTracks,
@@ -120,6 +130,7 @@ internal object ExploreSectionBuilder {
         }
 
     private fun assemble(
+        signedIn: Boolean,
         primarySeed: Track?,
         secondarySeed: Track?,
         becauseTracks: List<Track>,
@@ -190,17 +201,22 @@ internal object ExploreSectionBuilder {
 
         val chartsShelf =
             loadedFeed.shelves.firstOrNull { it.title.contains("Charts", ignoreCase = true) }
+        val chartItems = chartsShelf?.items?.filterIsInstance<HomeItem.Collection>().orEmpty()
+        // Always prioritize YouTube Music charts (1 browse call, 0 searches); Spotify charts only if signed in.
         val topChartCollection =
-            chartsShelf?.items
-                ?.filterIsInstance<HomeItem.Collection>()
-                ?.firstOrNull { it.browseId.startsWith(HomeFeedRepository.SPOTIFY_PREFIX) }
-                ?: HomeItem.Collection(
-                    browseId = HomeFeedRepository.SPOTIFY_PREFIX + HomeLanguage.globalChart.id,
-                    title = HomeLanguage.globalChart.name,
-                    subtitle = "Spotify · 50 songs",
-                    artworkUrl = null,
-                    kind = CollectionKind.PLAYLIST,
-                )
+            chartItems.firstOrNull { !it.browseId.startsWith(HomeFeedRepository.SPOTIFY_PREFIX) }
+                ?: if (signedIn) {
+                    chartItems.firstOrNull()
+                        ?: HomeItem.Collection(
+                            browseId = HomeFeedRepository.SPOTIFY_PREFIX + HomeLanguage.globalChart.id,
+                            title = HomeLanguage.globalChart.name,
+                            subtitle = "Spotify · 50 songs",
+                            artworkUrl = null,
+                            kind = CollectionKind.PLAYLIST,
+                        )
+                } else {
+                    null
+                }
 
         return BuiltExplore(
             section =

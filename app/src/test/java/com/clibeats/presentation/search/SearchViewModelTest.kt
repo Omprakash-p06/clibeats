@@ -99,7 +99,7 @@ class SearchViewModelTest {
             assertThat(immediate.tracks.map { it.id }).containsExactly("local:1")
             assertThat(immediate.onlineLoading).isTrue()
 
-            advanceTimeBy(400L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
             val offline = vm.searchResults.value as SearchUiState.Success
             assertThat(offline.tracks.map { it.id }).containsExactly("local:1")
@@ -140,12 +140,12 @@ class SearchViewModelTest {
             whenever(onlineProvider.search(any(), any())).thenReturn(ProviderResult.Success(emptyList()))
 
             viewModel.onQueryChange("test")
-            advanceTimeBy(400L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
             assertThat(viewModel.searchResults.value).isInstanceOf(SearchUiState.Success::class.java)
 
             viewModel.clearQuery()
-            advanceTimeBy(400L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
             assertThat(viewModel.query.value).isEmpty()
             assertThat(viewModel.searchResults.value).isEqualTo(SearchUiState.Idle)
@@ -162,14 +162,14 @@ class SearchViewModelTest {
             whenever(onlineProvider.search(any(), any())).thenReturn(ProviderResult.Success(listOf(onlineTrack)))
 
             viewModel.onQueryChange("Wonderwall")
-            advanceTimeBy(400L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
             val success = viewModel.searchResults.value as SearchUiState.Success
             assertThat(success.tracks).containsExactly(onlineTrack)
 
             whenever(onlineProvider.search(any(), any())).thenReturn(ProviderResult.Error("Search failed"))
             viewModel.onQueryChange("broken query")
-            advanceTimeBy(400L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
             assertThat(viewModel.searchResults.value).isEqualTo(SearchUiState.Error("Search failed"))
         }
@@ -219,12 +219,12 @@ class SearchViewModelTest {
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.searchResults.collect() }
 
             vm.onQueryChange("old")
-            advanceTimeBy(350L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
 
             // User changes query while "old" is still in flight
             vm.onQueryChange("new")
-            advanceTimeBy(350L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
 
             // Even if old completes late, UI shows only "new"
@@ -260,7 +260,7 @@ class SearchViewModelTest {
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.playlistResults.collect() }
 
             vm.onQueryChange("blinding")
-            advanceTimeBy(400L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
 
             assertThat(vm.playlistsExpanded.value).isFalse()
@@ -301,7 +301,7 @@ class SearchViewModelTest {
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.searchResults.collect() }
 
             viewModel.onQueryChange("Blinding Lights")
-            advanceTimeBy(400L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
 
             val tracks = (viewModel.searchResults.value as SearchUiState.Success).tracks

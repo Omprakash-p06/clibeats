@@ -53,7 +53,41 @@ class SettingsViewModel
         private val storageInspector: com.clibeats.data.cache.AppStorageInspector? = null,
         private val playbackDndController: com.clibeats.playback.PlaybackDndController? = null,
         private val notices: Notices = Notices(),
+        private val youTubeAuthStore: com.clibeats.data.auth.YouTubeAuthStore? = null,
+        private val youTubeMusicProvider: com.clibeats.data.provider.YouTubeMusicProvider? = null,
+        private val homeFeedRepository: com.clibeats.data.home.HomeFeedRepository? = null,
     ) : ViewModel() {
+        val youTubeAccount: StateFlow<com.clibeats.data.auth.YouTubeAccountSession?> =
+            youTubeAuthStore?.session ?: MutableStateFlow(null)
+
+        fun onYouTubeSignedIn(session: com.clibeats.data.auth.YouTubeAccountSession) {
+            val store = youTubeAuthStore ?: return
+            if (!store.save(session)) {
+                notices.error("Sign-in session incomplete — please try again")
+                return
+            }
+            youTubeMusicProvider?.onAuthChanged()
+            homeFeedRepository?.clearDayCache()
+            notices.show("Signed in to YouTube Music")
+            viewModelScope.launch {
+                val profile = runCatching { youTubeMusicProvider?.fetchAccountProfile() }.getOrNull()
+                if (profile != null) {
+                    store.updateProfile(profile.first, profile.second, profile.third)
+                }
+            }
+        }
+
+        fun signOutYouTube() {
+            youTubeAuthStore?.clear()
+            runCatching {
+                android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                android.webkit.CookieManager.getInstance().flush()
+            }
+            youTubeMusicProvider?.onAuthChanged()
+            homeFeedRepository?.clearDayCache()
+            notices.show("Signed out of YouTube Music")
+        }
+
         private val _appStorage = MutableStateFlow<com.clibeats.data.cache.AppStorage?>(null)
 
         /** Everything the app takes on the phone (Android's App info total, split up); null until measured. */

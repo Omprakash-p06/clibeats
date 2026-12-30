@@ -10,21 +10,55 @@ data class YouTubeClientConfig(
     val osName: String = "Android",
     val osVersion: String = "11",
     val deviceModel: String = "CliBeats",
+    val requiresSignatureTimestamp: Boolean = false,
+    val usesPoToken: Boolean = false,
+    val supportsAuth: Boolean = false,
 )
 
 object YouTubeClientStrategy {
-    val PRIMARY =
+    val WEB_REMIX =
         YouTubeClientConfig(
-            name = "IOS",
-            clientName = "IOS",
-            clientVersion = "21.29.1",
-            userAgent = "com.google.ios.youtube/21.29.1 (iPhone16,2; U; CPU iOS 18_5 like Mac OS X;)",
-            osName = "iOS",
-            osVersion = "18.5.22F76",
-            deviceModel = "iPhone16,2",
+            name = "WEB_REMIX",
+            clientName = "WEB_REMIX",
+            clientVersion = "1.20261213.16.00",
+            userAgent = YouTubeMediaHeaders.WEB_USER_AGENT,
+            osName = "Windows",
+            osVersion = "10.0",
+            requiresSignatureTimestamp = true,
+            usesPoToken = true,
+            supportsAuth = true,
         )
 
-    val SECONDARY =
+    val MWEB =
+        YouTubeClientConfig(
+            name = "MWEB",
+            clientName = "MWEB",
+            clientVersion = "2.20260707.01.00",
+            userAgent =
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36",
+            osName = "Android",
+            osVersion = "14",
+            deviceModel = "Pixel 8",
+            requiresSignatureTimestamp = true,
+            usesPoToken = true,
+        )
+
+    val TVHTML5 =
+        YouTubeClientConfig(
+            name = "TVHTML5",
+            clientName = "TVHTML5",
+            clientVersion = "7.20260707.07.00",
+            userAgent =
+                "Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 " +
+                    "(KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
+            osName = "Tizen",
+            osVersion = "4.0.0.2",
+            deviceModel = "SmartTV",
+            requiresSignatureTimestamp = true,
+        )
+
+    val ANDROID_VR =
         YouTubeClientConfig(
             name = "ANDROID_VR",
             clientName = "ANDROID_VR",
@@ -37,28 +71,11 @@ object YouTubeClientStrategy {
             deviceModel = "Quest 3",
         )
 
-    val TERTIARY =
-        YouTubeClientConfig(
-            name = "TVHTML5",
-            clientName = "TVHTML5",
-            clientVersion = "7.20260707.07.00",
-            userAgent =
-                "Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 " +
-                    "(KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15",
-            osName = "Tizen",
-            osVersion = "4.0.0.2",
-            deviceModel = "SmartTV",
-        )
-
-    val QUATERNARY =
-        YouTubeClientConfig(
-            name = "WEB_REMIX",
-            clientName = "WEB_REMIX",
-            clientVersion = "1.20261213.16.00",
-            userAgent = YouTubeMediaHeaders.WEB_USER_AGENT,
-            osName = "Windows",
-            osVersion = "10.0",
-        )
-
-    val FALLBACK_CHAIN = listOf(PRIMARY, SECONDARY, TERTIARY, QUATERNARY)
+    /**
+     * Ordered anonymous InnerTube fallback clients used only when fast-path VISIONOS and NewPipe
+     * extraction cannot serve a verified >1 MiB stream. Every web client receives a real
+     * `signatureTimestamp` and BotGuard `poToken` (and JS signature/`n` deobfuscation) so
+     * YouTube never rejects them with "The page needs to be reloaded." or cipher-only formats.
+     */
+    val FALLBACK_CHAIN = listOf(MWEB, TVHTML5, WEB_REMIX, ANDROID_VR)
 }

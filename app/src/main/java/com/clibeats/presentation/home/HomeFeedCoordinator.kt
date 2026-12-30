@@ -36,7 +36,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal class HomeFeedCoordinator(
     private val providerRegistry: ProviderRegistry,
     private val networkMonitor: NetworkMonitor,
-    private val streamResolver: StreamResolver? = null,
+    @Suppress("UnusedPrivateProperty") private val streamResolver: StreamResolver? = null,
     private val homeFeedRepository: HomeFeedRepository? = null,
     private val localHomeRepository: LocalHomeRepository? = null,
     private val historyRepository: HistoryRepository? = null,
@@ -194,17 +194,23 @@ internal class HomeFeedCoordinator(
             scope.launch {
                 if (keepShown) _isRefreshing.value = true else _uiState.value = HomeUiState.Loading
                 val provider = providerRegistry.getProvider(providerId) ?: providerRegistry.defaultProvider()
-                when (val result = loadTrendingWithRetry(provider)) {
+                when (val result = loadTrendingWithRetry(provider, networkMonitor)) {
                     is ProviderResult.Success -> {
                         if (providerId != LOCAL_ID) trendingCache[providerId] = result.data
                         _uiState.value = HomeUiState.Success(result.data)
-                        streamResolver?.warmTracks(result.data, WARM_TRACKS_COUNT)
                     }
                     is ProviderResult.Error -> if (!keepShown) _uiState.value = HomeUiState.Error(result.message)
                     is ProviderResult.Loading -> Unit
                 }
                 _isRefreshing.value = false
             }
+    }
+
+    fun invalidateCacheForAuthChange() {
+        feedCache.clear()
+        trendingCache.clear()
+        exploreCollections = emptyMap()
+        _explore.value = ExploreSection()
     }
 
     fun openCollection(
@@ -222,7 +228,7 @@ internal class HomeFeedCoordinator(
         } else if (repo != null) {
             openJob =
                 _opened.loadCollection(scope, repo, networkMonitor, item) {
-                    streamResolver?.warmTracks(it, WARM_COLLECTION_COUNT)
+                    // Avoid speculative multi-track /player warmups to prevent carrier-IP rate limits.
                 }
         }
     }
@@ -279,14 +285,6 @@ internal class HomeFeedCoordinator(
                     }.getOrNull() ?: return@launch
                 exploreCollections = built.collections
                 _explore.value = built.section
-                val warmCandidates =
-                    (
-                        built.section.becauseYouListenTo?.tracks?.take(2).orEmpty() +
-                            built.section.freshFinds?.tracks?.take(2).orEmpty()
-                    ).distinctBy { it.id }
-                if (warmCandidates.isNotEmpty()) {
-                    streamResolver?.warmTracks(warmCandidates, WARM_EXPLORE_COUNT)
-                }
             }
     }
 
@@ -306,16 +304,6 @@ internal class HomeFeedCoordinator(
                 _feed.value = FeedState.Loaded(result)
                 if (params == null) {
                     refreshExploreSection(scope, result, languages, forceRefresh = force)
-                }
-                // Warm top tracks across the first several shelves (including On repeat / Listen again)
-                // so tapping any visible card on Home plays in < 300ms.
-                val toWarm =
-                    result.shelves
-                        .filter { it.songs.isNotEmpty() }
-                        .take(WARM_SHELVES_COUNT)
-                        .flatMap { it.songs.take(WARM_PER_SHELF_COUNT) }
-                if (toWarm.isNotEmpty()) {
-                    streamResolver?.warmTracks(toWarm, WARM_HOME_TRACKS_COUNT)
                 }
             }
             keepShown -> Unit
@@ -355,33 +343,30 @@ internal class HomeFeedCoordinator(
         }
     }
 
-    private suspend fun loadTrendingWithRetry(provider: MusicProvider): ProviderResult<List<Track>> {
-        var result = provider.trending(TRENDING_LIMIT)
-        var attempt = 0
-        while (result is ProviderResult.Error && attempt < TRENDING_RETRIES) {
-            attempt++
-            if (!networkMonitor.isOnline.value) {
-                withTimeoutOrNull(NETWORK_WAIT_MS) { networkMonitor.isOnline.first { it } }
-            } else {
-                delay(RETRY_DELAY_MS * attempt)
-            }
-            result = provider.trending(TRENDING_LIMIT)
-        }
-        return result
-    }
-
     companion object {
-        private const val TRENDING_LIMIT = 25
-        private const val TRENDING_RETRIES = 2
-        private const val RETRY_DELAY_MS = 1_500L
-        private const val NETWORK_WAIT_MS = 15_000L
-        private const val WARM_TRACKS_COUNT = 5
-        private const val WARM_SHELVES_COUNT = 4
-        private const val WARM_PER_SHELF_COUNT = 2
-        private const val WARM_HOME_TRACKS_COUNT = 8
-        private const val WARM_COLLECTION_COUNT = 5
-        private const val WARM_EXPLORE_COUNT = 4
+        internal const val TRENDING_LIMIT = 25
+        internal const val TRENDING_RETRIES = 2
+        internal const val RETRY_DELAY_MS = 1_500L
+        internal const val NETWORK_WAIT_MS = 15_000L
         private const val LOCAL_ID = "local"
         private const val YOUTUBE_ID = "youtube_music"
     }
+}
+
+private suspend fun loadTrendingWithRetry(
+    provider: MusicProvider,
+    networkMonitor: NetworkMonitor,
+): ProviderResult<List<Track>> {
+    var result = provider.trending(HomeFeedCoordinator.TRENDING_LIMIT)
+    var attempt = 0
+    while (result is ProviderResult.Error && attempt < HomeFeedCoordinator.TRENDING_RETRIES) {
+        attempt++
+        if (!networkMonitor.isOnline.value) {
+            withTimeoutOrNull(HomeFeedCoordinator.NETWORK_WAIT_MS) { networkMonitor.isOnline.first { it } }
+        } else {
+            delay(HomeFeedCoordinator.RETRY_DELAY_MS * attempt)
+        }
+        result = provider.trending(HomeFeedCoordinator.TRENDING_LIMIT)
+    }
+    return result
 }

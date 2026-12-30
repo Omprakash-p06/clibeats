@@ -12,13 +12,24 @@ internal class StreamVariantChanged : IOException("Cached audio uses a different
 
 internal class StreamLookupFailed(cause: Throwable) : IOException("Playback URL lookup failed", cause)
 
+/** Non-retryable bot-check block from YouTube: stop Media3/recovery loops and surface an actionable message. */
+internal class StreamBotCheckFailed(
+    message: String,
+    cause: Throwable? = null,
+) : IOException(message, cause)
+
 /** Give the app a chance to replace a rejected link instead of repeatedly opening it in Media3. */
 @OptIn(UnstableApi::class)
 internal class StreamLoadPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
         val status = (error as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-        return if (error is StreamVariantChanged || error is StreamLookupFailed || status in rejectedLinks) {
+        val stopRetrying =
+            error is StreamVariantChanged ||
+                error is StreamLookupFailed ||
+                error is StreamBotCheckFailed ||
+                status in rejectedLinks
+        return if (stopRetrying) {
             C.TIME_UNSET
         } else {
             super.getRetryDelayMsFor(loadErrorInfo)

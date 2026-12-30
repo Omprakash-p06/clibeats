@@ -104,8 +104,10 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideInnerTubeHeaderInterceptor(sessionManager: InnerTubeSessionManager): InnerTubeHeaderInterceptor =
-        InnerTubeHeaderInterceptor(sessionManager)
+    fun provideInnerTubeHeaderInterceptor(
+        sessionManager: InnerTubeSessionManager,
+        authStore: com.clibeats.data.auth.YouTubeAuthStore,
+    ): InnerTubeHeaderInterceptor = InnerTubeHeaderInterceptor(sessionManager, authStore)
 
     @Provides
     @Singleton

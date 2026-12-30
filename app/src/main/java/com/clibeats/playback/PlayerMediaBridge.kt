@@ -125,8 +125,23 @@ internal object PlayerMediaBridge {
         error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
 
-    fun isRetryableError(error: PlaybackException): Boolean =
-        error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+    fun botCheckFailureMessage(error: Throwable?): String? {
+        var cur = error
+        var depth = 0
+        while (cur != null && depth < MAX_CAUSE_DEPTH) {
+            if (cur is StreamBotCheckFailed || cur is com.clibeats.domain.model.PlaybackException.BotCheckFailed) {
+                return cur.message?.takeIf { it.isNotBlank() }
+                    ?: "YouTube asked to verify this network — sign in under Settings → Account or try again"
+            }
+            cur = cur.cause
+            depth++
+        }
+        return null
+    }
+
+    fun isRetryableError(error: PlaybackException): Boolean {
+        if (botCheckFailureMessage(error) != null) return false
+        return error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
             isConnectionError(error) ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION ||
@@ -136,4 +151,7 @@ internal object PlayerMediaBridge {
             error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
             error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+    }
+
+    private const val MAX_CAUSE_DEPTH = 8
 }

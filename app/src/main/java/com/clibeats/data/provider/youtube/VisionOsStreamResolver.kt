@@ -65,10 +65,22 @@ class VisionOsStreamResolver
             warmScope.launch { runCatching { ensureVisitorData(forceRefresh = false) } }
         }
 
+        data class ResolveResult(
+            val stream: ExtractedStreamInfo?,
+            val isBotCheck: Boolean = false,
+            val reason: String? = null,
+        )
+
         fun invalidateVisitorData() {
             cachedVisitorData = null
             visitorExpiresAtMs = 0L
         }
+
+        /** Returns a cached or freshly bootstrapped YouTube `visitorData` token (preferring `sw.js_data`). */
+        suspend fun freshVisitorData(): String? =
+            withContext(Dispatchers.IO) {
+                ensureVisitorData(forceRefresh = false)
+            }
 
         suspend fun resolveStream(
             rawId: String,
@@ -76,7 +88,15 @@ class VisionOsStreamResolver
             tier: StreamTier = StreamTier.HIGH,
             preferMp4Container: Boolean = false,
             profile: Profile = Profile.NATIVE_1_04,
-        ): ExtractedStreamInfo? =
+        ): ExtractedStreamInfo? = resolveStreamDetailed(rawId, traceId, tier, preferMp4Container, profile).stream
+
+        suspend fun resolveStreamDetailed(
+            rawId: String,
+            traceId: String,
+            tier: StreamTier = StreamTier.HIGH,
+            preferMp4Container: Boolean = false,
+            profile: Profile = Profile.NATIVE_1_04,
+        ): ResolveResult =
             withContext(Dispatchers.IO) {
                 val first =
                     fetchPlayerStream(
@@ -88,17 +108,19 @@ class VisionOsStreamResolver
                         forceFreshVisitor = false,
                     )
                 if (first.stream != null || !first.retryWithFreshVisitor) {
-                    return@withContext first.stream
+                    return@withContext ResolveResult(first.stream, first.isBotCheck, first.reason)
                 }
                 invalidateVisitorData()
-                fetchPlayerStream(
-                    rawId = rawId,
-                    traceId = traceId,
-                    tier = tier,
-                    preferMp4Container = preferMp4Container,
-                    profile = profile,
-                    forceFreshVisitor = true,
-                ).stream
+                val second =
+                    fetchPlayerStream(
+                        rawId = rawId,
+                        traceId = traceId,
+                        tier = tier,
+                        preferMp4Container = preferMp4Container,
+                        profile = profile,
+                        forceFreshVisitor = true,
+                    )
+                ResolveResult(second.stream, second.isBotCheck, second.reason)
             }
 
         @Suppress("LongParameterList")
@@ -143,12 +165,18 @@ class VisionOsStreamResolver
                     ?: return VisionOsAttempt(null, false)
             val playability = root["playabilityStatus"]?.jsonObject
             val status = playability?.get("status")?.jsonPrimitive?.contentOrNull ?: "OK"
+            val reason = playability?.get("reason")?.jsonPrimitive?.contentOrNull
             DiagnosticLogger.logPlayerResponse(traceId, profile.id, status)
             if (status == "LOGIN_REQUIRED") {
-                return VisionOsAttempt(null, retryWithFreshVisitor = !forceFreshVisitor)
+                return VisionOsAttempt(
+                    stream = null,
+                    retryWithFreshVisitor = !forceFreshVisitor,
+                    isBotCheck = true,
+                    reason = reason ?: "Sign in to confirm you're not a bot",
+                )
             }
             if (status == "UNPLAYABLE" || status == "ERROR") {
-                return VisionOsAttempt(null, false)
+                return VisionOsAttempt(null, retryWithFreshVisitor = false, reason = reason ?: status)
             }
 
             val streamingData = root["streamingData"] ?: return VisionOsAttempt(null, false)
@@ -173,7 +201,14 @@ class VisionOsStreamResolver
                 if (!forceRefresh && !again.isNullOrBlank() && System.currentTimeMillis() < visitorExpiresAtMs) {
                     return@withLock again
                 }
-                val fetched = fetchVisitorDataFromEndpoint() ?: fetchVisitorDataFromSwJs()
+                // On a forced refresh (after LOGIN_REQUIRED), bootstrap from sw.js_data first so
+                // we switch away from a bot-flagged /visitor_id token.
+                val fetched =
+                    if (forceRefresh) {
+                        fetchVisitorDataFromSwJs() ?: fetchVisitorDataFromEndpoint()
+                    } else {
+                        fetchVisitorDataFromEndpoint() ?: fetchVisitorDataFromSwJs()
+                    }
                 if (!fetched.isNullOrBlank()) {
                     cachedVisitorData = fetched
                     visitorExpiresAtMs = System.currentTimeMillis() + VISITOR_TTL_MS
@@ -274,6 +309,8 @@ class VisionOsStreamResolver
         private data class VisionOsAttempt(
             val stream: ExtractedStreamInfo?,
             val retryWithFreshVisitor: Boolean,
+            val isBotCheck: Boolean = false,
+            val reason: String? = null,
         )
 
         companion object {

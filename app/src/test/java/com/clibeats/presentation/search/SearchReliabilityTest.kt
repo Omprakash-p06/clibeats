@@ -194,7 +194,7 @@ class SearchReliabilityTest {
             testDispatcher.scheduler.runCurrent()
             assertThat(localCalls.get()).isEqualTo(1)
 
-            advanceTimeBy(350L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
             assertThat(onlineCalls.get()).isEqualTo(1)
             val afterFail = vm.searchResults.value as SearchUiState.Success
@@ -268,7 +268,7 @@ class SearchReliabilityTest {
             vm.onQueryChange("No")
             advanceTimeBy(80L)
             vm.onQueryChange("Nod")
-            advanceTimeBy(320L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
             assertThat(requestedQueries).containsExactly("Nod")
 
@@ -280,7 +280,7 @@ class SearchReliabilityTest {
             vm.onQueryChange("Nod kra")
             advanceTimeBy(60L)
             vm.onQueryChange("Nod krai")
-            advanceTimeBy(350L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
 
             assertThat(firstCancelled.get()).isTrue()
@@ -309,7 +309,7 @@ class SearchReliabilityTest {
             val vm = SearchViewModel(registry(online, local), appPreferences, playbackRepository, network = monitor)
 
             vm.onQueryChange("Recovered")
-            advanceTimeBy(350L)
+            advanceTimeBy(500L)
             testDispatcher.scheduler.runCurrent()
             assertThat(vm.searchResults.value).isEqualTo(SearchUiState.Loading)
 

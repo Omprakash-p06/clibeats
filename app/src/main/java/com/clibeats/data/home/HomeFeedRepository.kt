@@ -3,6 +3,7 @@
 package com.clibeats.data.home
 
 import android.content.Context
+import com.clibeats.data.auth.YouTubeAuthStore
 import com.clibeats.data.importer.PlaylistImporter
 import com.clibeats.data.importer.SpotifyPlaylist
 import com.clibeats.data.link.LinkResolver
@@ -26,6 +27,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -61,13 +63,12 @@ data class ExploreDiscovery(
 )
 
 /**
- * The online Home / Explore feed: YouTube Music's home & explore hubs (no account needed; follows
- * the phone's country), tuned to the picked languages:
- * - rows and items in other languages are hidden ([HomeLanguageFilter]);
- * - each picked language adds its songs and playlists (its YouTube Music genre page);
- * - live-updating "Trending in <country>" and daily-cached "Charts & Top 50" (Spotify Top 50 charts
- *   are resolved once per calendar day and served from disk with zero repeat searches the same day);
- * - dynamic personalized recommendations via YouTube Music radio (`relatedMix`) and live new releases.
+ * The online Home / Explore feed:
+ * - Lean anonymous mode (when not signed in): minimizes YouTube API bursts on shared mobile carrier
+ *   IPs by limiting continuations/languages, serving YouTube charts only (zero 50-song Spotify search
+ *   storms), and loading New Releases lazily on tap.
+ * - Signed-in mode: full personalized YouTube Music Home, YouTube charts first followed by gently
+ *   paced daily-cached Spotify Top 50 charts, and richer Explore discovery.
  */
 @Singleton
 class HomeFeedRepository
@@ -78,9 +79,12 @@ class HomeFeedRepository
         private val linkResolver: LinkResolver,
         private val importer: PlaylistImporter,
         @ApplicationContext private val context: Context,
+        private val authStore: YouTubeAuthStore? = null,
     ) {
         private val json = Json { ignoreUnknownKeys = true }
         private val cacheFile: File get() = File(context.filesDir, CACHE_FILE)
+
+        val isSignedIn: Boolean get() = authStore?.isSignedIn == true
 
         /** The playlists on the Home page shown last (Search puts matching ones first). */
         @Volatile private var lastHomePlaylists: List<HomeItem.Collection> = emptyList()
@@ -91,6 +95,12 @@ class HomeFeedRepository
         /** Durable per-calendar-day store in noBackupFilesDir so Android never evicts today's resolved charts. */
         private val daily by lazy { DailyCollections(File(context.noBackupFilesDir, "home_collections")) }
 
+        /** Clears the cached Home page snapshot (e.g. when signing in or signing out of YouTube Music). */
+        fun clearDayCache() {
+            runCatching { pageFile.delete() }
+            runCatching { cacheFile.delete() }
+        }
+
         /**
          * The page, filtered to a mood when [moodParams] is set (then only the mood's rows, filtered by
          * language). Falls back to the copy on disk when YouTube Music can't be reached; null when there's
@@ -100,11 +110,13 @@ class HomeFeedRepository
         suspend fun feed(
             moodParams: String? = null,
             languages: Set<HomeLanguage> = emptySet(),
-            /** Refresh: reloads shelves and Trending fresh while keeping daily-resolved Spotify charts cached. */
+            /** Refresh: reloads shelves and Trending fresh while keeping daily-resolved charts cached. */
             refresh: Boolean = false,
         ): HomeFeed? =
             withContext(Dispatchers.IO) {
-                val pageKey = languages.map { it.name }.sorted().joinToString(",")
+                val signedIn = isSignedIn
+                val authScope = if (signedIn) "auth" else "anon"
+                val pageKey = "$authScope|" + languages.map { it.name }.sorted().joinToString(",")
                 if (moodParams == null && !refresh) {
                     savedPage(pageKey)?.let { saved ->
                         lastHomePlaylists = homePlaylists(saved.shelves)
@@ -112,8 +124,8 @@ class HomeFeedRepository
                     }
                 }
                 coroutineScope {
-                    val extras = if (moodParams == null) async { extraRows(languages, refresh) } else null
-                    val pages = runCatching { fetchPages(moodParams) }.getOrNull()
+                    val extras = if (moodParams == null) async { extraRows(languages, refresh, signedIn) } else null
+                    val pages = runCatching { fetchPages(moodParams, signedIn) }.getOrNull()
                     val main =
                         when {
                             !pages.isNullOrEmpty() -> parse(pages).also { if (moodParams == null) save(pages) }
@@ -157,8 +169,8 @@ class HomeFeedRepository
 
         /**
          * Dynamic track recommendations seeded from [seed], cached once per calendar day per seed
-         * (refreshed immediately when [forceRefresh] is true), excluding already-recent tracks and
-         * filtered by selected [languages].
+         * (single `/next` page to keep request count minimal), excluding recent tracks and filtered
+         * by selected [languages].
          */
         suspend fun relatedMix(
             seed: Track,
@@ -169,7 +181,7 @@ class HomeFeedRepository
             withContext(Dispatchers.IO) {
                 val page =
                     daily.page("related:${seed.id}", forceRefresh = forceRefresh) {
-                        val result = youTube.relatedTracks(seed.id, limit = RELATED_LIMIT)
+                        val result = youTube.relatedTracks(seed.id, limit = RELATED_LIMIT, maxPages = 1)
                         (result as? ProviderResult.Success)
                             ?.data
                             ?.takeIf { it.isNotEmpty() }
@@ -192,16 +204,12 @@ class HomeFeedRepository
             }
 
         /**
-         * Fetches live New Releases & Explore discovery shelves from YouTube Music's anonymous
-         * `FEmusic_explore` and `FEmusic_new_releases` endpoints, cached for the calendar day
-         * (or refreshed immediately when [forceRefresh] is true).
+         * Fetches live New Releases & Explore discovery shelves from `FEmusic_explore` (single light
+         * request when signed in; skipped on anonymous launch so New Releases loads lazily on tap).
          */
-        suspend fun exploreDiscovery(
-            languages: Set<HomeLanguage>,
-            forceRefresh: Boolean = false,
-        ): ExploreDiscovery =
+        suspend fun exploreDiscovery(languages: Set<HomeLanguage>): ExploreDiscovery =
             withContext(Dispatchers.IO) {
-                val newTracks = newReleasesCollectionPage(forceRefresh)?.second.orEmpty()
+                if (!isSignedIn) return@withContext ExploreDiscovery()
                 val exploreShelves =
                     runCatching {
                         youTube.browse(BrowseRequest.explore()).contents?.homeShelves().orEmpty()
@@ -211,8 +219,7 @@ class HomeFeedRepository
                     filteredShelves
                         .flatMap { it.songs }
                         .distinctBy { it.id }
-                val mergedTracks =
-                    filterTracksByLanguage((newTracks + shelfSongs).distinctBy { it.id }, languages)
+                val mergedTracks = filterTracksByLanguage(shelfSongs, languages)
                 val collections =
                     filteredShelves
                         .flatMap { it.items }
@@ -236,8 +243,8 @@ class HomeFeedRepository
 
         /**
          * Resolves a Spotify chart to YouTube Music tracks in chart order, persisting the result for
-         * the entire calendar day:
-         * - First open today: matches tracks and saves `completed = true`.
+         * the entire calendar day with gentle pacing so carrier IPs never hit HTTP 429:
+         * - First open today: matches tracks (max 2 parallel + gentle spacing) and saves `completed = true`.
          * - Any subsequent open today: emits immediately from disk with ZERO YouTube searches.
          * - Next calendar day: refreshes automatically.
          */
@@ -280,7 +287,11 @@ class HomeFeedRepository
                     missing.forEach { index ->
                         launch {
                             val song = chart.songs[index]
-                            val track = slots.withPermit { runCatching { importer.findSongForChart(song) }.getOrNull() }
+                            val track =
+                                slots.withPermit {
+                                    delay(CHART_MATCH_PACING_MS)
+                                    runCatching { importer.findSongForChart(song) }.getOrNull()
+                                }
                             currentCoroutineContext().ensureActive()
                             lock.withLock {
                                 found[index] = track
@@ -314,11 +325,13 @@ class HomeFeedRepository
         private suspend fun extraRows(
             languages: Set<HomeLanguage>,
             refresh: Boolean,
+            signedIn: Boolean,
         ): ExtraRows =
             coroutineScope {
-                val charts = async { runCatching { chartsRows(languages, refresh) }.getOrNull() }
+                val charts = async { runCatching { chartsRows(languages, refresh, signedIn) }.getOrNull() }
+                val langCap = if (signedIn) MAX_LANGUAGE_ROWS_AUTH else MAX_LANGUAGE_ROWS_ANON
                 val rows =
-                    languages.take(MAX_LANGUAGE_ROWS).map { language ->
+                    languages.take(langCap).map { language ->
                         async { runCatching { languageRows(language) }.getOrNull().orEmpty() }
                     }
                 val (trending, chartsRow) = charts.await() ?: (null to null)
@@ -342,30 +355,42 @@ class HomeFeedRepository
         }
 
         /**
-         * Live "Trending in <country>" (refreshed each calendar day and on Refresh, using
-         * `FEmusic_charts` with `FEmusic_explore` fallback so it always stays up to date) and the
-         * "Charts & Top 50" row (Spotify Top 50 Global, country, and selected languages + YouTube charts).
+         * Live "Trending in <country>" and "Charts & Top 50":
+         * - YouTube Music charts ALWAYS come FIRST (1 single browse request, 0 YouTube searches).
+         * - Spotify Top 50 charts are ONLY included when signed in (placed AFTER YouTube charts),
+         *   eliminating anonymous mobile-data search bursts completely.
          */
         private suspend fun chartsRows(
             languages: Set<HomeLanguage>,
             refresh: Boolean,
+            signedIn: Boolean,
         ): Pair<HomeShelf?, HomeShelf?> =
             coroutineScope {
                 val home = UserLocale.gl
-                val countries = (listOf(home) + languages.map { it.chartCountry }).distinct()
-                val spotifyCharts =
-                    (
-                        listOf(HomeLanguage.globalChart) + listOfNotNull(HomeLanguage.countryChart(home)) +
-                            languages.flatMap { it.spotifyCharts }
-                    ).distinct()
-                val cardsById = if (refresh) emptyMap() else previousCards()
-                val spotify =
-                    spotifyCharts.map { chart ->
-                        async { cardsById[SPOTIFY_PREFIX + chart.id] ?: spotifyCard(chart) }
+                val countries =
+                    if (signedIn) {
+                        (listOf(home) + languages.map { it.chartCountry }).distinct()
+                    } else {
+                        listOf(home)
                     }
                 val youtube = countries.map { country -> async { country to youTubeCharts(country, languages) } }
-                val byCountry = youtube.awaitAll().toMap()
 
+                val spotifyDeferred =
+                    if (signedIn) {
+                        val spotifyCharts =
+                            (
+                                listOf(HomeLanguage.globalChart) + listOfNotNull(HomeLanguage.countryChart(home)) +
+                                    languages.flatMap { it.spotifyCharts }
+                            ).distinct()
+                        val cardsById = if (refresh) emptyMap() else previousCards()
+                        spotifyCharts.map { chart ->
+                            async { cardsById[SPOTIFY_PREFIX + chart.id] ?: spotifyCard(chart) }
+                        }
+                    } else {
+                        emptyList()
+                    }
+
+                val byCountry = youtube.awaitAll().toMap()
                 val homeCards = byCountry[home].orEmpty()
                 val trendingCard =
                     TOP_ROW_CHARTS.firstNotNullOfOrNull { prefix ->
@@ -384,9 +409,15 @@ class HomeFeedRepository
                         ?.let { HomeShelf("Trending in $place", TRENDING_STRAP, it) }
 
                 val youTubeCards =
-                    countries.flatMap { byCountry[it].orEmpty() }.filterNot { trending != null && it == trendingCard }
-                val cards = spotify.awaitAll().filterNotNull() + youTubeCards
-                val chartsRow = cards.takeIf { it.isNotEmpty() }?.let { HomeShelf(CHARTS_TITLE, CHARTS_STRAP, it) }
+                    countries.flatMap { byCountry[it].orEmpty() }
+                        .filterNot { trending != null && it == trendingCard }
+                        .ifEmpty { homeCards }
+                val spotifyCards = spotifyDeferred.awaitAll().filterNotNull()
+                // YouTube Music charts first, then Spotify Top 50 charts (signed-in only).
+                val cards = (youTubeCards + spotifyCards).distinctBy { it.browseId }
+                val chartsTitle = if (signedIn) CHARTS_TITLE_AUTH else CHARTS_TITLE_ANON
+                val chartsStrap = if (signedIn) CHARTS_STRAP_AUTH else CHARTS_STRAP_ANON
+                val chartsRow = cards.takeIf { it.isNotEmpty() }?.let { HomeShelf(chartsTitle, chartsStrap, it) }
                 trending to chartsRow
             }
 
@@ -417,7 +448,6 @@ class HomeFeedRepository
                     if (directSongs.size >= MIN_NEW_RELEASE_TRACKS) {
                         directSongs
                     } else {
-                        // Expand first few new-release albums/singles into playable tracks.
                         val collections =
                             shelves.flatMap { it.items }
                                 .filterIsInstance<HomeItem.Collection>()
@@ -496,13 +526,17 @@ class HomeFeedRepository
 
         // ── Feed pages ──
 
-        /** The first part of the feed and up to [MAX_CONTINUATIONS] more (the feed arrives in parts). */
-        private suspend fun fetchPages(moodParams: String?): List<JsonElement> {
+        /** The first part of the feed plus continuations (capped to 1 anonymously to avoid carrier rate limits). */
+        private suspend fun fetchPages(
+            moodParams: String?,
+            signedIn: Boolean,
+        ): List<JsonElement> {
             val first = youTube.browse(BrowseRequest.home(moodParams))
             val visitor = first.responseContext?.visitorData
             val pages = mutableListOf(first.contents ?: return emptyList())
             var token = pages.first().feedContinuation()
-            repeat(MAX_CONTINUATIONS) {
+            val maxContinuations = if (signedIn) MAX_CONTINUATIONS_AUTH else MAX_CONTINUATIONS_ANON
+            repeat(maxContinuations) {
                 val current = token ?: return pages
                 val next =
                     runCatching {
@@ -577,11 +611,13 @@ class HomeFeedRepository
             private const val CACHE_FILE = "home_feed.json"
             private const val PAGE_FILE = "home_page_day.json"
             private const val PAGE_MAX_AGE_MS = 24L * 60 * 60 * 1000
-            private const val MAX_CONTINUATIONS = 4
+            private const val MAX_CONTINUATIONS_AUTH = 4
+            private const val MAX_CONTINUATIONS_ANON = 1
             private const val GENRES_ID = "FEmusic_moods_and_genres"
             private const val GENRE_SONGS = "Songs"
             private const val GENRE_PLAYLISTS = "Featured playlists"
-            private const val CHARTS_TITLE = "Charts & Top 50"
+            private const val CHARTS_TITLE_AUTH = "Charts & Top 50"
+            private const val CHARTS_TITLE_ANON = "YouTube Charts"
             private const val WEEKLY_CHART = "Top Weekly Videos"
             private const val TRENDING = "Trending"
             private const val DAILY_TOP = "Daily Top"
@@ -591,18 +627,21 @@ class HomeFeedRepository
             /** Charts for the "Trending in <country>" row, best first. */
             private val TOP_ROW_CHARTS = listOf(DAILY_TOP, TOP_SONGS, TOP_100, TRENDING)
             private const val TRENDING_STRAP = "UPDATED DAILY · WHAT EVERYONE'S PLAYING"
-            private const val CHARTS_STRAP = "DAILY CACHED · WHAT'S HOT RIGHT NOW"
+            private const val CHARTS_STRAP_AUTH = "YOUTUBE CHARTS FIRST · SPOTIFY TOP 50 DAILY CACHED"
+            private const val CHARTS_STRAP_ANON = "YOUTUBE MUSIC CHARTS · SIGN IN FOR SPOTIFY TOP 50"
             private val GENERAL_CHARTS = listOf(DAILY_TOP, TOP_SONGS, TOP_100, TRENDING)
             private const val FALLBACK_CHART_CARDS = 4
-            private const val MAX_LANGUAGE_ROWS = 6
+            private const val MAX_LANGUAGE_ROWS_AUTH = 6
+            private const val MAX_LANGUAGE_ROWS_ANON = 2
             private const val ROW_SONGS = 20
             private const val TOP_ROW_SONGS = 24
-            private const val RELATED_LIMIT = 25
+            private const val RELATED_LIMIT = 18
             private const val DISCOVERY_LIMIT = 12
             private const val EXPLORE_TRACKS_LIMIT = 25
             private const val MIN_NEW_RELEASE_TRACKS = 8
-            private const val NEW_RELEASE_ALBUM_EXPAND = 5
+            private const val NEW_RELEASE_ALBUM_EXPAND = 3
             private const val TRACKS_PER_NEW_RELEASE = 4
-            private const val MATCH_PARALLEL = 4
+            private const val MATCH_PARALLEL = 2
+            private const val CHART_MATCH_PACING_MS = 250L
         }
     }

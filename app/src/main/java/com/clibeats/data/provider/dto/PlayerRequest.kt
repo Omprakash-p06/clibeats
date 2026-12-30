@@ -14,15 +14,17 @@ data class PlayerRequest(
     val racyCheckOk: Boolean = true,
 ) {
     companion object {
+        @Suppress("LongParameterList")
         fun forClient(
             videoId: String,
             config: YouTubeClientConfig,
             poToken: String? = null,
             visitorData: String? = null,
             signatureTimestamp: Int = 0,
+            onBehalfOfUser: String? = null,
         ): PlayerRequest =
             PlayerRequest(
-                context = InnerTubeContext.forClient(config, poToken, visitorData),
+                context = InnerTubeContext.forClient(config, poToken, visitorData, onBehalfOfUser),
                 videoId = videoId,
                 playbackContext =
                     if (signatureTimestamp > 0) {
@@ -67,6 +69,7 @@ data class InnerTubeContext(
             config: YouTubeClientConfig,
             poToken: String? = null,
             visitorData: String? = null,
+            onBehalfOfUser: String? = null,
         ): InnerTubeContext =
             InnerTubeContext(
                 client =
@@ -81,6 +84,12 @@ data class InnerTubeContext(
                         hl = UserLocale.hl,
                         gl = UserLocale.gl,
                     ),
+                user =
+                    if (!onBehalfOfUser.isNullOrBlank()) {
+                        InnerTubeUser(lockedSafetyMode = false, onBehalfOfUser = onBehalfOfUser)
+                    } else {
+                        null
+                    },
                 serviceIntegrityDimensions = poToken?.let { ServiceIntegrityDimensions(poToken = it) },
             )
     }
@@ -102,6 +111,7 @@ data class InnerTubeClient(
 @Serializable
 data class InnerTubeUser(
     val lockedSafetyMode: Boolean = false,
+    val onBehalfOfUser: String? = null,
 )
 
 @Serializable

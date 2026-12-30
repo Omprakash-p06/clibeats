@@ -12,6 +12,7 @@
 
 package com.clibeats.data.provider
 
+import com.clibeats.data.auth.YouTubeAuthStore
 import com.clibeats.data.network.YouTubeAddressFamily
 import com.clibeats.data.provider.api.InnerTubeApi
 import com.clibeats.data.provider.api.InnerTubeSessionManager
@@ -23,8 +24,11 @@ import com.clibeats.data.provider.dto.PlayerRequest
 import com.clibeats.data.provider.dto.SearchRequest
 import com.clibeats.data.provider.dto.SearchResponse
 import com.clibeats.data.provider.mapper.AlbumHit
+import com.clibeats.data.provider.mapper.accountProfile
 import com.clibeats.data.provider.mapper.artistSongsPlaylistId
 import com.clibeats.data.provider.mapper.chartPlaylistBrowseId
+import com.clibeats.data.provider.mapper.feedContinuation
+import com.clibeats.data.provider.mapper.libraryPlaylists
 import com.clibeats.data.provider.mapper.pageArtist
 import com.clibeats.data.provider.mapper.pageCover
 import com.clibeats.data.provider.mapper.pageTitle
@@ -93,9 +97,29 @@ class YouTubeMusicProvider
         private val playerApi: InnerTubeApi? = null,
         /** Past-1-MiB audio byte prober that rejects 403-after-1MiB URLs before ExoPlayer opens them; null in tests. */
         private val streamProber: StreamProber? = null,
+        /** Optional encrypted Google/YouTube Music session store; null in tests. */
+        private val authStore: YouTubeAuthStore? = null,
     ) : MusicProvider {
         override val providerId: String = "youtube_music"
         override val displayName: String = "YouTube Music"
+
+        val isSignedIn: Boolean get() = authStore?.isSignedIn == true
+
+        private data class CachedSearch(
+            val tracks: List<Track>,
+            val expiresAtMs: Long,
+        )
+
+        /** Short-lived search result cache (non-empty hits only) to prevent repeat queries while typing/navigating. */
+        private val searchCache = ConcurrentHashMap<String, CachedSearch>()
+
+        /** When `music.youtube.com` returns 429, pause hitting it and route via `www.youtube.com` fallback. */
+        @Volatile
+        private var searchRateLimitUntilMs: Long = 0L
+
+        /** When anonymous VISIONOS hits LOGIN_REQUIRED on a bot-checked IP, prioritize signed-in/PoToken path. */
+        @Volatile
+        private var visionOsBotCheckedUntilMs: Long = 0L
 
         /** Tracks whose fast-path stream just failed, so immediate retry skips directly to alternate clients. */
         private val bypassFastPathOnce = ConcurrentHashMap.newKeySet<String>()
@@ -219,9 +243,28 @@ class YouTubeMusicProvider
             songsOnly: Boolean,
             fallbackToUnfiltered: Boolean,
         ): ProviderResult<List<Track>> {
+            val cacheKey = "$songsOnly:${query.trim().lowercase()}"
+            val now = System.currentTimeMillis()
+            searchCache[cacheKey]?.takeIf { now < it.expiresAtMs }?.let { cached ->
+                return ProviderResult.Success(cached.tracks.take(limit))
+            }
+
             val traceId = DiagnosticLogger.generateTraceId()
             val startMs = System.currentTimeMillis()
             DiagnosticLogger.logSearchRequest(traceId, query)
+
+            // If music.youtube.com recently returned HTTP 429, use www.youtube.com fallback directly
+            // until the cooldown expires so we don't compound carrier-IP rate limiting.
+            if (now < searchRateLimitUntilMs) {
+                val cooledFallback =
+                    runCatchingCancellable {
+                        newPipeExtractorResolver.searchMusic(query, limit, songsOnly = songsOnly)
+                    }.getOrNull()
+                if (!cooledFallback.isNullOrEmpty()) {
+                    putSearchCache(cacheKey, cooledFallback)
+                    return ProviderResult.Success(cooledFallback)
+                }
+            }
 
             return runCatchingCancellable {
                 val response =
@@ -247,19 +290,24 @@ class YouTubeMusicProvider
                         }.getOrNull().orEmpty()
                     if (unfiltered.isNotEmpty()) tracks = unfiltered
                 }
+                if (tracks.isNotEmpty()) putSearchCache(cacheKey, tracks)
                 val durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
                 DiagnosticLogger.logSearchResponse(traceId, tracks.size, durationMs = durationMs, httpCode = 200)
                 ProviderResult.Success(tracks)
             }.getOrElse { e ->
-                // Zero-403 guarantee: if WEB_REMIX search is rejected (403/429/400) or fails, fall back
-                // seamlessly to NewPipeExtractor YouTube Music search when available.
+                // Zero-403 / rate-limit resilience: if music.youtube.com rejects (403/429/400), cool down
+                // on 429 and fall back to NewPipeExtractor (`www.youtube.com`, separate rate-limit bucket).
                 val code = (e as? HttpException)?.code() ?: -1
+                if (code == HTTP_TOO_MANY_REQUESTS) {
+                    searchRateLimitUntilMs = System.currentTimeMillis() + SEARCH_RATE_LIMIT_COOLDOWN_MS
+                }
                 if (code == HTTP_FORBIDDEN || code == HTTP_TOO_MANY_REQUESTS || code == HTTP_BAD_REQUEST) {
                     val fallbackTracks =
                         runCatchingCancellable {
                             newPipeExtractorResolver.searchMusic(query, limit, songsOnly = songsOnly)
                         }.getOrNull()
                     if (!fallbackTracks.isNullOrEmpty()) {
+                        putSearchCache(cacheKey, fallbackTracks)
                         val durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
                         val detail = "trace=$traceId http=$code count=${fallbackTracks.size}"
                         DiagnosticLogger.logRecovery("SEARCH_NEWPIPE_FALLBACK", detail)
@@ -284,6 +332,58 @@ class YouTubeMusicProvider
                     cause = e,
                 )
             }
+        }
+
+        private fun putSearchCache(
+            key: String,
+            tracks: List<Track>,
+        ) {
+            if (searchCache.size >= SEARCH_CACHE_MAX_ENTRIES) searchCache.clear()
+            searchCache[key] = CachedSearch(tracks, System.currentTimeMillis() + SEARCH_CACHE_TTL_MS)
+        }
+
+        /** Clears cached searches and rate-limit cooldown when the user signs in or out. */
+        fun onAuthChanged() {
+            searchCache.clear()
+            searchRateLimitUntilMs = 0L
+            visionOsBotCheckedUntilMs = 0L
+            poTokenGenerator.invalidate()
+            sessionManager?.invalidateSessionAndConnections("auth_changed")
+            visionOsStreamResolver?.invalidateVisitorData()
+            streamCacheManager.clear()
+        }
+
+        /** Fetches the signed-in Google/YouTube Music display name, handle, and avatar URL. */
+        suspend fun fetchAccountProfile(): Triple<String?, String?, String?>? {
+            if (!isSignedIn) return null
+            return runCatchingCancellable {
+                val cver = sessionManager?.currentClientVersion() ?: InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION
+                val visitor = sessionManager?.currentVisitorData()
+                val req =
+                    BrowseRequest(InnerTubeContext.default(visitor, cver))
+                        .withSession(visitor, cver, sessionManager?.currentDataSyncId())
+                api.accountMenu(req).accountProfile()
+            }.getOrNull()
+        }
+
+        /** Fetches the signed-in user's YouTube Music playlists (Liked Music + personal/saved playlists). */
+        suspend fun likedPlaylists(): List<HomeItem.Collection>? {
+            if (!isSignedIn) return null
+            return runCatchingCancellable {
+                val first = browse(BrowseRequest.page(LIKED_PLAYLISTS_BROWSE_ID))
+                val visitor = first.responseContext?.visitorData
+                val out = LinkedHashMap<String, HomeItem.Collection>()
+                first.contents?.libraryPlaylists().orEmpty().forEach { out.putIfAbsent(it.browseId, it) }
+                var token = first.contents?.feedContinuation()
+                repeat(MAX_LIBRARY_PLAYLIST_PAGES) {
+                    val current = token ?: return@runCatchingCancellable out.values.toList()
+                    val next = runCatchingCancellable { browseContinuation(current, visitor) }.getOrNull()
+                    val cont = next?.continuationContents ?: return@runCatchingCancellable out.values.toList()
+                    cont.libraryPlaylists().forEach { out.putIfAbsent(it.browseId, it) }
+                    token = cont.feedContinuation()
+                }
+                out.values.toList()
+            }.getOrNull()
         }
 
         private val priority = SearchPriority()
@@ -316,7 +416,9 @@ class YouTubeMusicProvider
             }
 
         internal suspend fun browse(request: BrowseRequest): BrowseResponse =
-            executeInnerTubeBrowse { visitor, cver -> request.withSession(visitor, cver) }
+            executeInnerTubeBrowse { visitor, cver ->
+                request.withSession(visitor, cver, sessionManager?.currentDataSyncId())
+            }
 
         internal suspend fun browseContinuation(
             token: String,
@@ -328,7 +430,9 @@ class YouTubeMusicProvider
                 token = token,
                 continuation = token,
                 visitorData = activeVisitor,
-                body = BrowseRequest.continuation(activeVisitor).withSession(activeVisitor, cver),
+                body =
+                    BrowseRequest.continuation(activeVisitor)
+                        .withSession(activeVisitor, cver, sessionManager?.currentDataSyncId()),
             )
         }
 
@@ -454,31 +558,66 @@ class YouTubeMusicProvider
 
             val excluded = excludedFor(rawId)
             var ipv4TrialTried = false
+            var botCheckSeen = false
+            val visionOsInCooldown = System.currentTimeMillis() < visionOsBotCheckedUntilMs
 
-            // 2. Fast path A: VISIONOS 1.04 (single ~180 ms POST, full-song HTTP 206 past 1 MiB)
-            //    Fast path B: VISIONOS 0.1 (BitChord's anonymous Safari-UA profile, verified HTTP 206 past 1 MiB)
-            if (!skipFastPath && visionOsStreamResolver != null) {
+            // 2. When signed in and anonymous VISIONOS recently hit a bot check on this IP,
+            // go straight to authenticated WEB_REMIX first (zero wasted anonymous calls).
+            if (isSignedIn && visionOsInCooldown && WEB_REMIX_AUTH_ID !in excluded) {
+                val authOutcome =
+                    resolveAuthenticatedWebRemix(
+                        rawId = rawId,
+                        traceId = traceId,
+                        options = StreamExtractOptions(tier = tier, preferMp4Container = useMp4),
+                        allowIpv4Trial = !ipv4TrialTried,
+                    )
+                if (authOutcome.ipv4TrialAttempted) ipv4TrialTried = true
+                if (authOutcome.botCheckSeen) botCheckSeen = true
+                authOutcome.verified?.let {
+                    recordVerified(traceId, rawId, it, variant, WEB_REMIX_AUTH_ID)
+                    return ProviderResult.Success(it.url)
+                }
+            }
+
+            // 3. Fast path A: VISIONOS 1.04 (~180 ms POST, full-song HTTP 206 past 1 MiB)
+            //    Fast path B: VISIONOS 0.1 (anonymous Safari-UA fallback). If 1.04 hits a bot check,
+            //    cool down VISIONOS immediately instead of hammering 0.1 with the same flagged IP.
+            if (!skipFastPath && !visionOsInCooldown && visionOsStreamResolver != null) {
                 val profiles =
                     listOf(
                         VisionOsStreamResolver.Profile.NATIVE_1_04,
                         VisionOsStreamResolver.Profile.LEGACY_0_1,
                     ).filterNot { it.id in excluded }
                 for (profile in profiles) {
+                    var profileBotCheck = false
                     val outcome =
                         resolveAndProbe(
                             rawId = rawId,
                             clientId = profile.id,
                             allowIpv4Trial = !ipv4TrialTried,
                             fetch = {
-                                withTimeoutOrNull(FAST_PATH_TIMEOUT_MS) {
-                                    visionOsStreamResolver.resolveStream(
-                                        rawId = rawId,
-                                        traceId = traceId,
-                                        tier = tier,
-                                        preferMp4Container = useMp4,
-                                        profile = profile,
+                                val detailed =
+                                    withTimeoutOrNull(FAST_PATH_TIMEOUT_MS) {
+                                        visionOsStreamResolver.resolveStreamDetailed(
+                                            rawId = rawId,
+                                            traceId = traceId,
+                                            tier = tier,
+                                            preferMp4Container = useMp4,
+                                            profile = profile,
+                                        )
+                                    }
+                                if (detailed?.isBotCheck == true) {
+                                    profileBotCheck = true
+                                    botCheckSeen = true
+                                    visionOsBotCheckedUntilMs =
+                                        System.currentTimeMillis() + VISIONOS_BOT_CHECK_COOLDOWN_MS
+                                    DiagnosticLogger.logError(
+                                        traceId,
+                                        "BOT_CHECK_FAILED",
+                                        detailed.reason ?: "Sign in to confirm you're not a bot",
                                     )
                                 }
+                                detailed?.stream
                             },
                         )
                     if (outcome.ipv4TrialAttempted) ipv4TrialTried = true
@@ -486,17 +625,39 @@ class YouTubeMusicProvider
                         recordVerified(traceId, rawId, it, variant, profile.id)
                         return ProviderResult.Success(it.url)
                     }
+                    if (profileBotCheck) break
                 }
             }
 
-            // 3. NewPipeExtractor v0.27.1 (serialized Rhino JS extraction, /next stubbed, verified past 1 MiB)
+            // 4. Signed-in authenticated WEB_REMIX rescue (Cookie + SAPISIDHASH + BotGuard PoToken + JS sig/n)
+            if (isSignedIn && !visionOsInCooldown && WEB_REMIX_AUTH_ID !in excluded) {
+                val authOutcome =
+                    resolveAuthenticatedWebRemix(
+                        rawId = rawId,
+                        traceId = traceId,
+                        options = StreamExtractOptions(tier = tier, preferMp4Container = useMp4),
+                        allowIpv4Trial = !ipv4TrialTried,
+                    )
+                if (authOutcome.ipv4TrialAttempted) ipv4TrialTried = true
+                if (authOutcome.botCheckSeen) botCheckSeen = true
+                authOutcome.verified?.let {
+                    recordVerified(traceId, rawId, it, variant, WEB_REMIX_AUTH_ID)
+                    return ProviderResult.Success(it.url)
+                }
+            }
+
+            // 5. NewPipeExtractor v0.27.1 (serialized Rhino JS extraction + real BotGuard PoTokenProvider)
             if ("NEWPIPE" !in excluded) {
                 val npOutcome =
                     resolveAndProbe(
                         rawId = rawId,
                         clientId = "NEWPIPE",
                         allowIpv4Trial = !ipv4TrialTried,
-                        fetch = { newPipeExtractorResolver.resolveStream(rawId, traceId, tier = tier) },
+                        fetch = {
+                            withTimeoutOrNull(NEWPIPE_TIMEOUT_MS) {
+                                newPipeExtractorResolver.resolveStream(rawId, traceId, tier = tier)
+                            }
+                        },
                     )
                 if (npOutcome.ipv4TrialAttempted) ipv4TrialTried = true
                 npOutcome.verified?.let {
@@ -505,9 +666,17 @@ class YouTubeMusicProvider
                 }
             }
 
-            // 4. Fallback: InnerTube player API chain (with PO token), probing every candidate past 1 MiB
-            // so 403-after-1MiB clients (such as ANDROID_VR) are never handed to ExoPlayer.
-            val poTokenResult = poTokenGenerator.getPoToken(traceId, rawId)
+            // 6. Fallback: InnerTube player API chain with real BotGuard PO token, guaranteed visitorData,
+            // real signatureTimestamp, and JS signature/n deobfuscation — probed past 1 MiB.
+            val activeVisitor = resolveVisitorForPlayer()
+            val poSessionId = sessionManager?.currentDataSyncId() ?: activeVisitor
+            val poTokenResult =
+                poTokenGenerator.getPoToken(
+                    traceId = traceId,
+                    videoOrVisitorHint = rawId,
+                    sessionId = poSessionId,
+                    visitorData = activeVisitor,
+                )
             val fallbackClients = YouTubeClientStrategy.FALLBACK_CHAIN.filterNot { it.name in excluded }
             val full =
                 resolveWithInnerTube(
@@ -517,19 +686,127 @@ class YouTubeMusicProvider
                     clients = fallbackClients,
                     timeoutMs = FULL_PATH_TIMEOUT_MS,
                     poTokenResult = poTokenResult,
+                    fallbackVisitorData = activeVisitor,
                     allowIpv4Trial = !ipv4TrialTried,
                 )
+            if (full.botCheckSeen) botCheckSeen = true
             if (full.info != null) {
                 recordVerified(traceId, rawId, full.info, variant, full.info.clientId ?: "INNERTUBE")
                 return ProviderResult.Success(full.info.url)
             }
 
             val lastErrorMessage = full.lastError.ifBlank { "Unknown player error" }
+            if (botCheckSeen) {
+                val userMsg =
+                    if (isSignedIn) {
+                        "YouTube blocked this network temporarily — switch Wi-Fi/mobile data or try again"
+                    } else {
+                        "YouTube asked to verify this network — sign in under Settings → Account or try again"
+                    }
+                DiagnosticLogger.logError(traceId, "BOT_CHECK_FAILED", lastErrorMessage)
+                return ProviderResult.Error(
+                    message = userMsg,
+                    cause = PlaybackException.BotCheckFailed(userMsg),
+                )
+            }
             DiagnosticLogger.logError(traceId, "STREAM_RESOLUTION_FAILED", lastErrorMessage)
             return ProviderResult.Error(
                 message = "Failed to resolve stream for $rawId: $lastErrorMessage",
                 cause = PlaybackException.StreamResolutionFailed(lastErrorMessage),
             )
+        }
+
+        private suspend fun resolveVisitorForPlayer(): String? =
+            sessionManager?.currentVisitorData()?.takeIf { it.isNotBlank() }
+                ?: visionOsStreamResolver?.freshVisitorData()?.takeIf { it.isNotBlank() }
+
+        private data class AuthResolveOutcome(
+            val verified: ExtractedStreamInfo?,
+            val ipv4TrialAttempted: Boolean,
+            val botCheckSeen: Boolean,
+        )
+
+        /**
+         * Resolves a stream via the authenticated `WEB_REMIX` `/player` endpoint (`api.player` with
+         * `userAgent = null` so [com.clibeats.data.provider.api.InnerTubeHeaderInterceptor] attaches
+         * `Cookie`, `SAPISIDHASH`, `X-Goog-AuthUser`, `X-Goog-PageId`, and `Origin`), paired with
+         * a real BotGuard PO token, `signatureTimestamp`, and JS signature/`n` deobfuscation.
+         */
+        private suspend fun resolveAuthenticatedWebRemix(
+            rawId: String,
+            traceId: String,
+            options: StreamExtractOptions,
+            allowIpv4Trial: Boolean,
+        ): AuthResolveOutcome {
+            val activeVisitor = resolveVisitorForPlayer()
+            val dataSyncId = sessionManager?.currentDataSyncId()
+            val poTokenResult =
+                poTokenGenerator.getPoToken(
+                    traceId = traceId,
+                    videoOrVisitorHint = rawId,
+                    sessionId = dataSyncId ?: activeVisitor,
+                    visitorData = activeVisitor,
+                )
+            val sigTs = newPipeExtractorResolver.getSignatureTimestamp(rawId) ?: 0
+            val cver = sessionManager?.currentClientVersion() ?: YouTubeClientStrategy.WEB_REMIX.clientVersion
+            val config = YouTubeClientStrategy.WEB_REMIX.copy(clientVersion = cver)
+            var botCheckSeen = false
+
+            val outcome =
+                resolveAndProbe(
+                    rawId = rawId,
+                    clientId = WEB_REMIX_AUTH_ID,
+                    allowIpv4Trial = allowIpv4Trial,
+                    fetch = {
+                        withTimeoutOrNull(AUTH_PATH_TIMEOUT_MS) {
+                            DiagnosticLogger.logPlayerRequest(traceId, WEB_REMIX_AUTH_ID, rawId)
+                            val playerResp =
+                                runCatchingCancellable {
+                                    api.player(
+                                        body =
+                                            PlayerRequest.forClient(
+                                                videoId = rawId,
+                                                config = config,
+                                                poToken = poTokenResult?.poToken,
+                                                visitorData =
+                                                    poTokenResult?.visitorData?.takeIf { it.isNotBlank() }
+                                                        ?: activeVisitor,
+                                                signatureTimestamp = sigTs,
+                                                onBehalfOfUser = dataSyncId,
+                                            ),
+                                        userAgent = null,
+                                    )
+                                }.getOrNull() ?: return@withTimeoutOrNull null
+
+                            val status = playerResp.playabilityStatus?.status ?: "OK"
+                            DiagnosticLogger.logPlayerResponse(traceId, WEB_REMIX_AUTH_ID, status)
+                            if (status == "LOGIN_REQUIRED") {
+                                botCheckSeen = true
+                                DiagnosticLogger.logError(
+                                    traceId,
+                                    "BOT_CHECK_FAILED",
+                                    playerResp.playabilityStatus?.reason ?: status,
+                                )
+                                return@withTimeoutOrNull null
+                            }
+                            if (status == "UNPLAYABLE" || status == "ERROR") return@withTimeoutOrNull null
+
+                            val streamingData = playerResp.streamingData ?: return@withTimeoutOrNull null
+                            val potForUrl = poTokenResult?.streamingDataPoToken ?: poTokenResult?.poToken
+                            StreamUrlDeobfuscator.extractAudioStreamWithDeobfuscator(
+                                streamingData = streamingData,
+                                traceId = traceId,
+                                tier = options.tier,
+                                preferMp4Container = options.preferMp4Container,
+                                poToken = potForUrl,
+                                deobfuscate = { raw, cipher ->
+                                    newPipeExtractorResolver.deobfuscateUrl(rawId, raw, cipher) ?: raw
+                                },
+                            )?.copy(userAgent = config.userAgent, clientId = WEB_REMIX_AUTH_ID)
+                        }
+                    },
+                )
+            return AuthResolveOutcome(outcome.verified, outcome.ipv4TrialAttempted, botCheckSeen)
         }
 
         private data class ProbeOutcome(
@@ -627,6 +904,12 @@ class YouTubeMusicProvider
         override suspend fun relatedTracks(
             trackId: String,
             limit: Int,
+        ): ProviderResult<List<Track>> = relatedTracks(trackId, limit, maxPages = MAX_RADIO_PAGES)
+
+        internal suspend fun relatedTracks(
+            trackId: String,
+            limit: Int,
+            maxPages: Int,
         ): ProviderResult<List<Track>> {
             val rawId = ProviderId.rawSourceId(providerId, trackId)
             return runCatchingCancellable {
@@ -638,8 +921,10 @@ class YouTubeMusicProvider
                         .filter { ProviderId.rawSourceId(providerId, it.id) != rawId }
                         .forEach { tracks.putIfAbsent(it.id, it) }
                     val more = json.radioContinuation()
-                    if (tracks.size >= limit || more == null || pages >= MAX_RADIO_PAGES) break
-                    json = runCatchingCancellable { executeInnerTubeNext(NextRequest.radioPage(more)) }.getOrNull() ?: break
+                    if (tracks.size >= limit || more == null || pages >= maxPages) break
+                    json =
+                        runCatchingCancellable { executeInnerTubeNext(NextRequest.radioPage(more)) }.getOrNull()
+                            ?: break
                     pages++
                 }
                 ProviderResult.Success(tracks.values.take(limit))
@@ -654,6 +939,7 @@ class YouTubeMusicProvider
         private suspend fun executeInnerTubeNext(request: NextRequest): kotlinx.serialization.json.JsonElement {
             val manager = sessionManager ?: return api.next(request)
             val session = manager.searchSession()
+            val dataSyncId = manager.currentDataSyncId()
             val withSession =
                 request.copy(
                     context =
@@ -663,6 +949,9 @@ class YouTubeMusicProvider
                                     clientVersion = manager.currentClientVersion(),
                                     visitorData = session.visitor ?: request.context.client.visitorData,
                                 ),
+                            user =
+                                (request.context.user ?: com.clibeats.data.provider.dto.InnerTubeUser())
+                                    .copy(onBehalfOfUser = dataSyncId),
                         ),
                 )
             return try {
@@ -679,6 +968,9 @@ class YouTubeMusicProvider
                                         clientVersion = manager.currentClientVersion(),
                                         visitorData = fresh.visitor,
                                     ),
+                                user =
+                                    (request.context.user ?: com.clibeats.data.provider.dto.InnerTubeUser())
+                                        .copy(onBehalfOfUser = manager.currentDataSyncId()),
                             ),
                     )
                 api.next(retryReq)
@@ -693,14 +985,29 @@ class YouTubeMusicProvider
             clients: List<YouTubeClientConfig>,
             timeoutMs: Long,
             poTokenResult: PoTokenResult?,
+            fallbackVisitorData: String? = null,
             allowIpv4Trial: Boolean = true,
         ): InnerTubeAttempt {
             var lastErrorMessage = ""
+            var botCheckSeen = false
             val targetPlayerApi = playerApi ?: api
             var triedIpv4 = !allowIpv4Trial
+            var cachedSigTs: Int? = null
             val info =
                 withTimeoutOrNull(timeoutMs) {
                     for (clientConfig in clients) {
+                        val sigTs =
+                            if (clientConfig.requiresSignatureTimestamp) {
+                                cachedSigTs ?: newPipeExtractorResolver.getSignatureTimestamp(rawId)
+                                    ?.also { cachedSigTs = it }
+                                    ?: 0
+                            } else {
+                                0
+                            }
+                        val visitor =
+                            poTokenResult?.visitorData?.takeIf { it.isNotBlank() }
+                                ?: fallbackVisitorData
+                                ?: sessionManager?.currentVisitorData()
                         val outcome =
                             resolveAndProbe(
                                 rawId = rawId,
@@ -715,8 +1022,10 @@ class YouTubeMusicProvider
                                                     PlayerRequest.forClient(
                                                         videoId = rawId,
                                                         config = clientConfig,
-                                                        poToken = poTokenResult?.poToken,
-                                                        visitorData = poTokenResult?.visitorData ?: sessionManager?.currentVisitorData(),
+                                                        poToken =
+                                                            if (clientConfig.usesPoToken) poTokenResult?.poToken else null,
+                                                        visitorData = visitor,
+                                                        signatureTimestamp = sigTs,
                                                     ),
                                                 userAgent = clientConfig.userAgent,
                                             )
@@ -738,6 +1047,7 @@ class YouTubeMusicProvider
                                     if (status == "LOGIN_REQUIRED" || status == "UNPLAYABLE" || status == "ERROR") {
                                         lastErrorMessage = playerResp.playabilityStatus?.reason ?: status
                                         if (status == "LOGIN_REQUIRED") {
+                                            botCheckSeen = true
                                             DiagnosticLogger.logError(traceId, "BOT_CHECK_FAILED", lastErrorMessage)
                                         }
                                         return@resolveAndProbe null
@@ -749,13 +1059,32 @@ class YouTubeMusicProvider
                                         return@resolveAndProbe null
                                     }
 
+                                    val potForUrl =
+                                        if (clientConfig.usesPoToken) {
+                                            poTokenResult?.streamingDataPoToken ?: poTokenResult?.poToken
+                                        } else {
+                                            null
+                                        }
                                     val extracted =
-                                        StreamUrlDeobfuscator.extractAudioStream(
-                                            streamingData = streamingData,
-                                            traceId = traceId,
-                                            tier = options.tier,
-                                            preferMp4Container = options.preferMp4Container,
-                                        )
+                                        if (clientConfig.requiresSignatureTimestamp) {
+                                            StreamUrlDeobfuscator.extractAudioStreamWithDeobfuscator(
+                                                streamingData = streamingData,
+                                                traceId = traceId,
+                                                tier = options.tier,
+                                                preferMp4Container = options.preferMp4Container,
+                                                poToken = potForUrl,
+                                                deobfuscate = { raw, cipher ->
+                                                    newPipeExtractorResolver.deobfuscateUrl(rawId, raw, cipher) ?: raw
+                                                },
+                                            )
+                                        } else {
+                                            StreamUrlDeobfuscator.extractAudioStream(
+                                                streamingData = streamingData,
+                                                traceId = traceId,
+                                                tier = options.tier,
+                                                preferMp4Container = options.preferMp4Container,
+                                            )
+                                        }
                                     if (extracted != null) {
                                         extracted.copy(userAgent = clientConfig.userAgent, clientId = clientConfig.name)
                                     } else {
@@ -770,7 +1099,7 @@ class YouTubeMusicProvider
                     }
                     null
                 }
-            return InnerTubeAttempt(info, lastErrorMessage)
+            return InnerTubeAttempt(info, lastErrorMessage, botCheckSeen)
         }
 
         /** Bitrate (kbps) of the stream extracted for [trackId], if it's still cached. */
@@ -835,6 +1164,7 @@ private fun SearchRequest.withVersion(clientVersion: String): SearchRequest =
 private fun BrowseRequest.withSession(
     visitorData: String?,
     clientVersion: String,
+    onBehalfOfUser: String? = null,
 ): BrowseRequest =
     copy(
         context =
@@ -844,6 +1174,13 @@ private fun BrowseRequest.withSession(
                         clientVersion = clientVersion,
                         visitorData = visitorData ?: context.client.visitorData,
                     ),
+                user =
+                    if (onBehalfOfUser != null) {
+                        (context.user ?: com.clibeats.data.provider.dto.InnerTubeUser())
+                            .copy(onBehalfOfUser = onBehalfOfUser)
+                    } else {
+                        context.user
+                    },
             ),
     )
 
@@ -855,6 +1192,7 @@ private data class StreamExtractOptions(
 private data class InnerTubeAttempt(
     val info: ExtractedStreamInfo?,
     val lastError: String,
+    val botCheckSeen: Boolean = false,
 )
 
 @Suppress("LongParameterList")
@@ -903,8 +1241,17 @@ private const val HTTP_TOO_MANY_REQUESTS = 429
 private const val HTTP_SERVER_ERROR_MIN = 500
 private const val HTTP_SERVER_ERROR_MAX = 599
 private const val BITS_PER_KBIT = 1000
-private const val FAST_PATH_TIMEOUT_MS = 5_000L
+private const val FAST_PATH_TIMEOUT_MS = 4_000L
+private const val AUTH_PATH_TIMEOUT_MS = 6_000L
+private const val NEWPIPE_TIMEOUT_MS = 8_000L
 private const val MAX_RADIO_PAGES = 4
-private const val FULL_PATH_TIMEOUT_MS = 20_000L
+private const val FULL_PATH_TIMEOUT_MS = 10_000L
 private const val CLIENT_EXCLUDE_TTL_MS = 10 * 60 * 1000L
+private const val VISIONOS_BOT_CHECK_COOLDOWN_MS = 5 * 60 * 1000L
+private const val WEB_REMIX_AUTH_ID = "WEB_REMIX_AUTH"
 private const val MAX_MINTED_TRACKED = 64
+private const val SEARCH_CACHE_TTL_MS = 3 * 60 * 1000L
+private const val SEARCH_CACHE_MAX_ENTRIES = 32
+private const val SEARCH_RATE_LIMIT_COOLDOWN_MS = 90_000L
+private const val LIKED_PLAYLISTS_BROWSE_ID = "FEmusic_liked_playlists"
+private const val MAX_LIBRARY_PLAYLIST_PAGES = 2

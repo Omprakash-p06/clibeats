@@ -2,6 +2,7 @@
 
 package com.clibeats.data.provider.api
 
+import com.clibeats.data.auth.YouTubeAuthStore
 import com.clibeats.data.network.awaitText
 import com.clibeats.data.provider.dto.UserLocale
 import com.clibeats.util.DiagnosticLogger
@@ -41,13 +42,20 @@ import javax.inject.Singleton
 class InnerTubeSessionManager internal constructor(
     private val visitorIdUrl: String,
     private val customEndpointOnly: Boolean,
+    private val authStore: YouTubeAuthStore? = null,
 ) {
-    internal constructor(visitorIdUrl: String) : this(visitorIdUrl, customEndpointOnly = true)
+    internal constructor(visitorIdUrl: String) : this(visitorIdUrl, customEndpointOnly = true, authStore = null)
+
+    internal constructor() : this(VISITOR_ID_URL, customEndpointOnly = false, authStore = null)
 
     @Inject
-    constructor() : this(VISITOR_ID_URL, customEndpointOnly = false)
+    constructor(authStore: YouTubeAuthStore) : this(VISITOR_ID_URL, customEndpointOnly = false, authStore = authStore)
 
     internal data class Session(val generation: Long, val visitor: String?)
+
+    val isSignedIn: Boolean get() = authStore?.isSignedIn == true
+
+    fun currentDataSyncId(): String? = authStore?.currentSession()?.dataSyncId
 
     private var generation = 0L
 
@@ -75,10 +83,11 @@ class InnerTubeSessionManager internal constructor(
         innerTubePool = client.connectionPool
     }
 
-    fun currentClientVersion(): String = liveClientVersion
+    fun currentClientVersion(): String = authStore?.currentSession()?.clientVersion ?: liveClientVersion
 
     @Synchronized
     fun currentVisitorData(nowMs: Long = System.currentTimeMillis()): String? {
+        authStore?.currentSession()?.visitorData?.takeIf { it.isNotBlank() }?.let { return it }
         val current = visitorDataValue
         return if (current == null || nowMs >= visitorExpiresAtMs) {
             visitorDataValue = null
@@ -145,8 +154,9 @@ class InnerTubeSessionManager internal constructor(
 
     private suspend fun fetchFreshSession(client: OkHttpClient): String? {
         if (customEndpointOnly) return fetchFromVisitorIdEndpoint(client)
-        fetchFromSwJsData(client)?.let { return it }
+        // Prefer music.youtube.com shell first so both live clientVersion and music-scoped visitorData stay aligned.
         fetchFromMusicShell(client)?.let { return it }
+        fetchFromSwJsData(client)?.let { return it }
         return fetchFromVisitorIdEndpoint(client)
     }
 

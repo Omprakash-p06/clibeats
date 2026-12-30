@@ -125,8 +125,12 @@ class TrackUriResolver(
         }
 
     private fun throwLookupError(error: Throwable): Nothing =
-        when (error) {
-            is kotlinx.coroutines.CancellationException, is StreamVariantChanged -> throw error
+        when {
+            error is kotlinx.coroutines.CancellationException || error is StreamVariantChanged -> throw error
+            error is com.clibeats.domain.model.PlaybackException.BotCheckFailed ->
+                throw StreamBotCheckFailed(error.message, error)
+            error.cause is com.clibeats.domain.model.PlaybackException.BotCheckFailed ->
+                throw StreamBotCheckFailed(error.cause?.message ?: error.message.orEmpty(), error)
             else -> throw StreamLookupFailed(error)
         }
 

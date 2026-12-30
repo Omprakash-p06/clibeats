@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.clibeats.domain.model.HomeItem
 import com.clibeats.domain.model.Playlist
 import com.clibeats.presentation.component.ReorderableList
 import com.clibeats.presentation.component.isLocalFilePlaylist
@@ -112,6 +113,7 @@ private data class PlaylistEntry(
     val glyph: String,
     val pinned: Boolean = false,
     val local: Boolean = false,
+    val subtitleOverride: String? = null,
     val onClick: () -> Unit,
     val onLongClick: (() -> Unit)? = null,
     /** The cover's play button: plays the whole list without opening it. Hidden for empty lists. */
@@ -120,8 +122,7 @@ private data class PlaylistEntry(
 
 /**
  * The Playlists overview: ♥ Favorites and Most Played pinned at the top, then your own playlists, then
- * playlists read from M3U/PLS files, each under its own header. Shown as a small or large grid, a compact
- * list, or a details list; the choice is remembered.
+ * playlists read from M3U/PLS files, then (when signed in) your YouTube Music playlists below local playlists.
  */
 @Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
@@ -143,6 +144,12 @@ internal fun PlaylistBrowser(
     /** Owned by the screen, so the list is where you left it after opening a playlist and coming back. */
     gridState: LazyGridState = rememberLazyGridState(),
     onPlaylistOrderChange: (List<Playlist>) -> Unit = {},
+    isYouTubeSignedIn: Boolean = false,
+    youTubePlaylists: List<HomeItem.Collection> = emptyList(),
+    youTubePlaylistsLoading: Boolean = false,
+    youTubePlaylistsError: Boolean = false,
+    onYouTubePlaylistClick: (HomeItem.Collection) -> Unit = {},
+    onRefreshYouTubePlaylists: () -> Unit = {},
 ) {
     val (local, app) = state.playlists.partition { it.isLocalFilePlaylist() }
     // Which group's order is being edited: your playlists or the local M3U/PLS ones (null: none).
@@ -213,7 +220,24 @@ internal fun PlaylistBrowser(
                 onPlay = { onPlayPlaylist(playlist) },
             )
         }
-    val total = (if (filter == PlaylistFilter.ALL) pinned.size + own.size else 0) + files.size
+    val ytEntries =
+        if (filter == PlaylistFilter.ALL && isYouTubeSignedIn) {
+            youTubePlaylists.map { item ->
+                PlaylistEntry(
+                    key = "yt_${item.browseId}",
+                    title = item.title,
+                    count = 0,
+                    description = item.subtitle.takeIf { it.isNotBlank() },
+                    coverUrl = item.artworkUrl,
+                    glyph = "▶",
+                    subtitleOverride = item.subtitle.ifBlank { "YouTube Music" },
+                    onClick = { onYouTubePlaylistClick(item) },
+                )
+            }
+        } else {
+            emptyList()
+        }
+    val total = (if (filter == PlaylistFilter.ALL) pinned.size + own.size + ytEntries.size else 0) + files.size
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(viewMode.columns),
@@ -262,6 +286,33 @@ internal fun PlaylistBrowser(
                 Hint("Read from M3U/PLS files in your music folder. Rescan in Settings → Local Music.")
             }
             entries(files, viewMode)
+        }
+        if (filter == PlaylistFilter.ALL && isYouTubeSignedIn) {
+            header(
+                "yt_h",
+                "YOUTUBE MUSIC PLAYLISTS · ${ytEntries.size}",
+                actions =
+                    listOf(
+                        (if (youTubePlaylistsLoading) "[ SYNCING… ]" else "[ ↻ SYNC ]") to {
+                            if (!youTubePlaylistsLoading) onRefreshYouTubePlaylists()
+                        },
+                    ),
+            )
+            when {
+                youTubePlaylistsLoading && ytEntries.isEmpty() ->
+                    item(key = "yt_loading", span = fullSpan) {
+                        Hint("Syncing your YouTube Music playlists…")
+                    }
+                youTubePlaylistsError && ytEntries.isEmpty() ->
+                    item(key = "yt_error", span = fullSpan) {
+                        Hint("Couldn't load YouTube Music playlists. Tap [ ↻ SYNC ] to retry.")
+                    }
+                ytEntries.isEmpty() ->
+                    item(key = "yt_empty", span = fullSpan) {
+                        Hint("No YouTube Music playlists found on this account yet.")
+                    }
+                else -> entries(ytEntries, viewMode)
+            }
         }
     }
     orderingLocal?.let { isLocal ->
@@ -468,6 +519,7 @@ private fun Cover(
 }
 
 private fun countLabel(entry: PlaylistEntry): String {
+    entry.subtitleOverride?.let { return it }
     val tracks = if (entry.count == 1) "1 track" else "${entry.count} tracks"
     return if (entry.local) "[LOCAL] $tracks" else tracks
 }

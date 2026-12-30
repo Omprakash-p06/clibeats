@@ -69,13 +69,14 @@ class HomeViewModel
         private val providerRegistry: ProviderRegistry,
         private val appPreferences: AppPreferences,
         private val networkMonitor: NetworkMonitor,
-        private val streamResolver: StreamResolver? = null,
+        @Suppress("UnusedPrivateProperty") private val streamResolver: StreamResolver? = null,
         private val historyRepository: HistoryRepository? = null,
         private val playbackRepository: PlaybackRepository? = null,
         private val homeFeedRepository: HomeFeedRepository? = null,
         private val playlistRepository: PlaylistRepository? = null,
         private val localHomeRepository: LocalHomeRepository? = null,
         private val notices: Notices = Notices(),
+        private val authStore: com.clibeats.data.auth.YouTubeAuthStore? = null,
     ) : ViewModel() {
         private val coordinator =
             HomeFeedCoordinator(
@@ -253,11 +254,12 @@ class HomeViewModel
         }
 
         init {
-            if (streamResolver != null && historyRepository != null) {
+            authStore?.let { store ->
                 viewModelScope.launch {
-                    recentlyPlayed.collect { recent ->
-                        if (recent.isNotEmpty()) {
-                            streamResolver.warmTracks(recent, RECENT_SHOWN)
+                    store.session.drop(1).collect {
+                        coordinator.invalidateCacheForAuthChange()
+                        if (shownProviderId == YOUTUBE_ID && homeFeedRepository != null) {
+                            coordinator.showFeed(viewModelScope, _languages.value, force = true)
                         }
                     }
                 }

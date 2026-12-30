@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DownloadForOffline
@@ -116,6 +117,7 @@ fun SettingsScreen(
     val localTrackCount by viewModel.localTrackCount.collectAsStateWithLifecycle()
     val movingFromCache by viewModel.movingFromCache.collectAsStateWithLifecycle()
     val moveMessage by viewModel.moveMessage.collectAsStateWithLifecycle()
+    val youTubeAccount by viewModel.youTubeAccount.collectAsStateWithLifecycle()
 
     var folderToRemove by remember { mutableStateOf<String?>(null) }
     var pendingMoveTarget by remember { mutableStateOf<MoveTarget?>(null) }
@@ -326,6 +328,10 @@ fun SettingsScreen(
                     SettingsSummary(
                         theme = "${themePalette.displayName} \u00b7 ${uiState.themeMode.displayName}",
                         accent = uiState.accentColor.displayName,
+                        account =
+                            youTubeAccount?.let { acc ->
+                                "Signed in · ${acc.accountName ?: acc.accountHandle ?: "YouTube Music"}"
+                            } ?: "Not signed in · sync playlists & prevent rate limits",
                         localMusic = localMusicSummary(localFolders.size, localTrackCount),
                         gestures =
                             "Right: ${gestures.songSwipeRight.short()} \u00b7 " +
@@ -390,6 +396,12 @@ fun SettingsScreen(
                                 onHideControlsChange = viewModel::setWaveformHideControls,
                             )
                         }
+                        SettingsSection.ACCOUNT ->
+                            AccountSettingsBlock(
+                                account = youTubeAccount,
+                                onSignedIn = viewModel::onYouTubeSignedIn,
+                                onSignOut = viewModel::signOutYouTube,
+                            )
                         SettingsSection.LOCAL_MUSIC ->
                             LocalLibrarySettingsBlock(
                                 localFolders = localFolders,
@@ -520,6 +532,7 @@ private fun localMusicSummary(
 private class SettingsSummary(
     val theme: String,
     val accent: String,
+    val account: String,
     val localMusic: String,
     val gestures: String,
     val streaming: String,
@@ -557,6 +570,17 @@ private fun SettingsList(
             shownDark = shownDark,
             theme = summary.theme,
             onClick = { onOpen(SettingsSection.APPEARANCE) },
+        )
+        SettingsGroup(
+            label = "Account",
+            rows =
+                listOf(
+                    {
+                        SettingsNavRow(Icons.Outlined.AccountCircle, "YouTube Music", summary.account) {
+                            onOpen(SettingsSection.ACCOUNT)
+                        }
+                    },
+                ),
         )
         SettingsGroup(
             label = "Listening",

@@ -3,204 +3,237 @@
     "ReturnCount",
     "MaxLineLength",
     "MagicNumber",
-    "TooManyFunctions",
     "TooGenericExceptionCaught",
 )
 
 package com.clibeats.data.provider.youtube
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
-import android.webkit.JavascriptInterface
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import com.clibeats.di.NetworkModule
 import com.clibeats.util.DiagnosticLogger
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
 import javax.inject.Inject
+import javax.inject.Named
 import javax.inject.Singleton
 
 data class PoTokenResult(
     val poToken: String,
     val visitorData: String,
     val expiresAtMs: Long,
+    /** Video-bound PO token appended as `&pot=` to web streaming URLs (falls back to [poToken]). */
+    val streamingDataPoToken: String? = null,
 )
 
+/**
+ * Mints real YouTube BotGuard PO tokens using a persistent offline [BotGuardWebViewMinter].
+ *
+ * - Keeps ONE loaded BotGuard minter per session (`dataSyncId` when signed in, `visitorData`
+ *   when anonymous), so the ~700 ms VM bootstrap happens at most once every ~12 hours and each
+ *   subsequent track mints its video-bound token in <50 ms.
+ * - Enforces a failure cooldown ([FAILURE_COOLDOWN_MS]) so a network outage or broken WebView
+ *   never causes repeated 10-second WebView stalls across playback retries.
+ */
 @Singleton
-class PoTokenGenerator
+class PoTokenGenerator internal constructor(
+    private val createMinter: suspend () -> PoTokenMinter,
+    private val clockMs: () -> Long = System::currentTimeMillis,
+) {
     @Inject
     constructor(
-        @ApplicationContext private val context: Context,
-    ) {
-        private val cachedToken = AtomicReference<PoTokenResult?>(null)
+        @ApplicationContext context: Context,
+        @Named(NetworkModule.STREAM_RESOLVE_QUALIFIER) okHttpClient: OkHttpClient,
+    ) : this(
+        createMinter = { BotGuardWebViewMinter.create(context, okHttpClient) },
+        clockMs = System::currentTimeMillis,
+    )
 
-        // One WebView at a time: parallel stream resolutions must not race on the same bridge.
-        private val generationMutex = Mutex()
-        private val tokenTimeoutMs = 10_000L
-        private val tokenTtlMs = 12 * 60 * 60 * 1000L // 12 hours
+    private val generationMutex = Mutex()
 
-        suspend fun getPoToken(
-            traceId: String,
-            videoOrVisitorHint: String? = null,
-        ): PoTokenResult? {
-            val now = System.currentTimeMillis()
-            val cached = cachedToken.get()
-            if (cached != null && cached.expiresAtMs > now) {
-                return cached
-            }
+    @Volatile
+    private var webViewBroken = false
 
-            DiagnosticLogger.logPoTokenStarted(traceId)
+    @Volatile
+    private var cooldownUntilMs = 0L
 
+    private var activeMinter: PoTokenMinter? = null
+    private var activeSessionId: String? = null
+    private var cachedSessionPot: String? = null
+    private var sessionPotExpiresAtMs: Long = 0L
+
+    suspend fun getPoToken(
+        traceId: String,
+        videoOrVisitorHint: String? = null,
+        sessionId: String? = null,
+        visitorData: String? = null,
+    ): PoTokenResult? {
+        val now = clockMs()
+        if (webViewBroken || now < cooldownUntilMs) return null
+
+        val effectiveVisitor = visitorData?.takeIf { it.isNotBlank() } ?: ""
+        val effectiveSession =
+            sessionId?.takeIf { it.isNotBlank() }
+                ?: effectiveVisitor.takeIf { it.isNotBlank() }
+                ?: videoOrVisitorHint?.takeIf { it.isNotBlank() }
+                ?: return null
+        val contentId = videoOrVisitorHint?.takeIf { it.isNotBlank() } ?: effectiveSession
+
+        DiagnosticLogger.logPoTokenStarted(traceId)
+        return try {
             val result =
-                generationMutex.withLock {
-                    withTimeoutOrNull(tokenTimeoutMs) {
-                        generatePoTokenInWebView(traceId, videoOrVisitorHint)
-                    }
+                withTimeout(OVERALL_TIMEOUT_MS) {
+                    mintTokens(
+                        sessionId = effectiveSession,
+                        contentId = contentId,
+                        visitorData = effectiveVisitor,
+                        forceRecreate = false,
+                    )
                 }
-
-            if (result != null && result.poToken.isNotBlank()) {
-                val expiresAt = now + tokenTtlMs
-                val fullResult = result.copy(expiresAtMs = expiresAt)
-                cachedToken.set(fullResult)
-                DiagnosticLogger.logPoTokenSuccess(traceId)
-                return fullResult
-            }
-
-            DiagnosticLogger.logError(traceId, "PO_TOKEN_FAILED", "Failed to generate PO token via WebView")
-            return null
-        }
-
-        @SuppressLint("SetJavaScriptEnabled")
-        private suspend fun generatePoTokenInWebView(
-            traceId: String,
-            hint: String?,
-        ): PoTokenResult? =
-            withContext(Dispatchers.Main) {
-                val deferred = CompletableDeferred<PoTokenResult?>()
-                var webView: WebView? = null
-                val handler = Handler(Looper.getMainLooper())
-
-                try {
-                    WebView.setWebContentsDebuggingEnabled(false)
-                    val wv = WebView(context).also { webView = it }
-                    wv.settings.javaScriptEnabled = true
-                    wv.settings.domStorageEnabled = true
-                    wv.settings.allowFileAccess = false
-                    wv.settings.allowContentAccess = false
-                    wv.settings.userAgentString =
-                        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
-
-                    val jsInterface =
-                        object {
-                            @JavascriptInterface
-                            fun onTokenGenerated(
-                                token: String,
-                                visitorData: String,
-                            ) {
-                                if (token.isNotBlank() && deferred.isActive) {
-                                    deferred.complete(
-                                        PoTokenResult(
-                                            poToken = token,
-                                            visitorData = visitorData,
-                                            expiresAtMs = 0L,
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-
-                    wv.addJavascriptInterface(jsInterface, "PoTokenBridge")
-
-                    wv.webViewClient =
-                        object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: android.webkit.WebResourceRequest?,
-                            ): Boolean {
-                                val host = request?.url?.host ?: return true
-                                return !(host == "youtube.com" || host.endsWith(".youtube.com"))
-                            }
-
-                            override fun onPageFinished(
-                                view: WebView?,
-                                url: String?,
-                            ) {
-                                var attempts = 0
-                                val maxAttempts = 20 // 20 * 500ms = 10s max
-
-                                val pollRunnable =
-                                    object : Runnable {
-                                        override fun run() {
-                                            if (!deferred.isActive) return
-                                            attempts++
-
-                                            val jsExtractor =
-                                                """
-                                                (function() {
-                                                    try {
-                                                        var v = (window.ytcfg && window.ytcfg.get ? window.ytcfg.get('VISITOR_DATA') : '') ||
-                                                                (window.ytcfg && window.ytcfg.data_ ? window.ytcfg.data_.VISITOR_DATA : '') || '';
-                                                        var t = (window.ytcfg && window.ytcfg.get ? window.ytcfg.get('PO_TOKEN') : '') ||
-                                                                (window.ytcfg && window.ytcfg.data_ ? window.ytcfg.data_.PO_TOKEN : '') || '';
-                                                        window.PoTokenBridge.onTokenGenerated(t || '', v || '');
-                                                    } catch (e) {
-                                                        window.PoTokenBridge.onTokenGenerated('', '');
-                                                    }
-                                                })();
-                                                """.trimIndent()
-
-                                            view?.evaluateJavascript(jsExtractor, null)
-
-                                            if (attempts < maxAttempts && deferred.isActive) {
-                                                handler.postDelayed(this, 500L)
-                                            } else if (attempts >= maxAttempts && deferred.isActive) {
-                                                deferred.complete(null)
-                                            }
-                                        }
-                                    }
-
-                                handler.post(pollRunnable)
-                            }
-                        }
-
-                    val targetUrl = "https://www.youtube.com/embed/" + (hint ?: "NJAv_7lHUIU")
-                    wv.loadUrl(targetUrl)
-
-                    // Overall timeout fallback
-                    handler.postDelayed({
-                        if (deferred.isActive) {
-                            deferred.complete(null)
-                        }
-                    }, tokenTimeoutMs)
-
-                    deferred.await()
-                } catch (e: CancellationException) {
-                    throw e // let a cancelled lookup cancel instead of reporting "no token"
-                } catch (e: Exception) {
-                    DiagnosticLogger.logError(traceId, "PO_TOKEN_FAILED", e.message ?: "WebView error")
-                    null
-                } finally {
-                    handler.removeCallbacksAndMessages(null)
-                    runCatching {
-                        webView?.apply {
-                            stopLoading()
-                            removeJavascriptInterface("PoTokenBridge")
-                            destroy()
-                        }
-                    }
-                }
-            }
-
-        fun invalidate() {
-            cachedToken.set(null)
+            DiagnosticLogger.logPoTokenSuccess(traceId)
+            result
+        } catch (e: TimeoutCancellationException) {
+            cooldownUntilMs = clockMs() + FAILURE_COOLDOWN_MS
+            clearMinter()
+            DiagnosticLogger.logError(traceId, "PO_TOKEN_FAILED", e.message ?: "BotGuard PO token timed out")
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: BadWebViewException) {
+            webViewBroken = true
+            clearMinter()
+            DiagnosticLogger.logError(traceId, "PO_TOKEN_FAILED", "WebView unavailable: ${e.message}")
+            null
+        } catch (e: Exception) {
+            cooldownUntilMs = clockMs() + FAILURE_COOLDOWN_MS
+            DiagnosticLogger.logError(
+                traceId,
+                "PO_TOKEN_FAILED",
+                e.message ?: "Failed to generate PO token via BotGuard",
+            )
+            null
         }
     }
+
+    private suspend fun mintTokens(
+        sessionId: String,
+        contentId: String,
+        visitorData: String,
+        forceRecreate: Boolean,
+    ): PoTokenResult {
+        val (minter, sessionPot, recreated) = acquireSessionMinter(sessionId, forceRecreate)
+        val streamingPot =
+            if (contentId == sessionId) {
+                sessionPot
+            } else {
+                mintContentToken(minter, contentId, recreated)
+                    ?: return mintTokens(sessionId, contentId, visitorData, forceRecreate = true)
+            }
+        return PoTokenResult(
+            poToken = sessionPot,
+            visitorData = visitorData,
+            expiresAtMs = sessionPotExpiresAtMs,
+            streamingDataPoToken = streamingPot,
+        )
+    }
+
+    private suspend fun acquireSessionMinter(
+        sessionId: String,
+        forceRecreate: Boolean,
+    ): Triple<PoTokenMinter, String, Boolean> =
+        generationMutex.withLock {
+            val now = clockMs()
+            val existing = activeMinter
+            val needsMinter = forceRecreate || existing == null || existing.isExpired || existing.isDead
+            val targetMinter =
+                if (needsMinter) {
+                    resetActiveMinterLocked()
+                    createMinter().also { activeMinter = it }
+                } else {
+                    existing!!
+                }
+            val playerPot =
+                cachedValidSessionPotLocked(needsMinter, sessionId, now)
+                    ?: mintSessionPotLocked(targetMinter, sessionId, closeOnFailure = needsMinter)
+            Triple(targetMinter, playerPot, needsMinter)
+        }
+
+    private fun resetActiveMinterLocked() {
+        runCatching { activeMinter?.close() }
+        activeMinter = null
+        activeSessionId = null
+        cachedSessionPot = null
+        sessionPotExpiresAtMs = 0L
+    }
+
+    private fun cachedValidSessionPotLocked(
+        needsMinter: Boolean,
+        sessionId: String,
+        now: Long,
+    ): String? =
+        if (!needsMinter && activeSessionId == sessionId && sessionPotExpiresAtMs > now) {
+            cachedSessionPot?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+
+    private suspend fun mintSessionPotLocked(
+        minter: PoTokenMinter,
+        sessionId: String,
+        closeOnFailure: Boolean,
+    ): String =
+        try {
+            minter.generatePoToken(sessionId).also { minted ->
+                activeSessionId = sessionId
+                cachedSessionPot = minted
+                sessionPotExpiresAtMs = clockMs() + SESSION_TOKEN_TTL_MS
+            }
+        } catch (t: Throwable) {
+            if (closeOnFailure) {
+                runCatching { minter.close() }
+                activeMinter = null
+            }
+            throw t
+        }
+
+    private suspend fun mintContentToken(
+        minter: PoTokenMinter,
+        contentId: String,
+        alreadyRecreated: Boolean,
+    ): String? =
+        try {
+            minter.generatePoToken(contentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            if (alreadyRecreated) throw t
+            null
+        }
+
+    private suspend fun clearMinter() {
+        generationMutex.withLock {
+            runCatching { activeMinter?.close() }
+            activeMinter = null
+            activeSessionId = null
+            cachedSessionPot = null
+            sessionPotExpiresAtMs = 0L
+        }
+    }
+
+    fun invalidate() {
+        cooldownUntilMs = 0L
+        activeSessionId = null
+        cachedSessionPot = null
+        sessionPotExpiresAtMs = 0L
+    }
+
+    companion object {
+        private const val OVERALL_TIMEOUT_MS = 8_000L
+        private const val SESSION_TOKEN_TTL_MS = 6 * 60 * 60 * 1000L
+        internal const val FAILURE_COOLDOWN_MS = 60_000L
+    }
+}
