@@ -11,6 +11,7 @@ package com.clibeats.presentation.library
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.clibeats.presentation.component.AlphabetFastScrollbar
 import com.clibeats.presentation.playlist.PlayButton
 import com.clibeats.presentation.playlist.PlaylistViewMode
 import com.clibeats.presentation.playlist.ViewModeBar
@@ -134,47 +137,93 @@ internal fun GroupBrowser(
     /** Owned by the Library, so the grid is where you left it after opening an artist or album. */
     gridState: LazyGridState,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(viewMode.columns),
-        state = gridState,
+    AlphabetFastScrollbar(
+        gridState = gridState,
+        labels = entries.map { it.title },
+        alphabetical = sort == GroupSort.A_TO_Z,
+        headerOffset = 1,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
-        verticalArrangement = Arrangement.spacedBy(if (viewMode.isGrid) GRID_GAP else 0.dp),
     ) {
-        item(key = "toolbar", span = { GridItemSpan(maxLineSpan) }) {
-            Column {
-                ViewModeBar(
-                    label = if (entries.size == 1) "1 $noun" else "${entries.size} ${noun}s",
-                    selected = viewMode,
-                    onSelect = onViewModeChange,
-                )
-                SortBar(sort = sort, onSelect = onSortChange)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(viewMode.columns),
+            state = gridState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
+            verticalArrangement = Arrangement.spacedBy(if (viewMode.isGrid) GRID_GAP else 0.dp),
+        ) {
+            item(key = "toolbar", span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    ViewModeBar(
+                        label = if (entries.size == 1) "1 $noun" else "${entries.size} ${noun}s",
+                        selected = viewMode,
+                        onSelect = onViewModeChange,
+                    )
+                    SortBar(sort = sort, onSelect = onSortChange)
+                }
             }
-        }
-        items(entries, key = { it.key }) { entry ->
-            when (viewMode) {
-                PlaylistViewMode.GRID_SMALL -> GroupTile(entry, large = false)
-                PlaylistViewMode.GRID_LARGE -> GroupTile(entry, large = true)
-                PlaylistViewMode.LIST -> GroupRow(entry, details = false)
-                PlaylistViewMode.DETAILS -> GroupRow(entry, details = true)
+            items(entries, key = { it.key }) { entry ->
+                when (viewMode) {
+                    PlaylistViewMode.GRID_SMALL -> GroupTile(entry, large = false)
+                    PlaylistViewMode.GRID_LARGE -> GroupTile(entry, large = true)
+                    PlaylistViewMode.LIST -> GroupRow(entry, details = false)
+                    PlaylistViewMode.DETAILS -> GroupRow(entry, details = true)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SortBar(
+internal fun SortBar(
     sort: GroupSort,
     onSelect: (GroupSort) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 6.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text = "SORT", style = MaterialTheme.typography.labelSmall, color = CliBeatsTextSecondary)
         GroupSort.entries.forEach { option ->
+            val isSelected = option == sort
+            Text(
+                text = option.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isSelected) CliBeatsAccent else CliBeatsTextSecondary,
+                maxLines = 1,
+                modifier =
+                    Modifier
+                        .border(1.dp, if (isSelected) CliBeatsAccent else CliBeatsDivider)
+                        .semantics { selected = isSelected }
+                        .clickable(role = Role.RadioButton) { onSelect(option) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TrackSortBar(
+    sort: TrackSort,
+    onSelect: (TrackSort) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = "SORT", style = MaterialTheme.typography.labelSmall, color = CliBeatsTextSecondary)
+        TrackSort.entries.forEach { option ->
             val isSelected = option == sort
             Text(
                 text = option.label,

@@ -125,6 +125,19 @@ class HomeViewModel
         val local: StateFlow<LocalHome?> = coordinator.local
         val opened: StateFlow<OpenedCollection?> = coordinator.opened
 
+        private val _chartsHubOpen = MutableStateFlow(false)
+        val chartsHubOpen: StateFlow<Boolean> = _chartsHubOpen.asStateFlow()
+
+        val isSignedIn: Boolean get() = homeFeedRepository?.isSignedIn == true
+
+        fun openChartsHub() {
+            _chartsHubOpen.value = true
+        }
+
+        fun closeChartsHub() {
+            _chartsHubOpen.value = false
+        }
+
         private val _languages = MutableStateFlow<Set<HomeLanguage>>(emptySet())
         val languages: StateFlow<Set<HomeLanguage>> = _languages.asStateFlow()
 
@@ -144,6 +157,7 @@ class HomeViewModel
 
         fun setActiveProvider(id: String) {
             if (id != LOCAL_ID) lastOnlineProviderId = id
+            _chartsHubOpen.value = false
             viewModelScope.launch { appPreferences.setActiveProviderId(id) }
         }
 

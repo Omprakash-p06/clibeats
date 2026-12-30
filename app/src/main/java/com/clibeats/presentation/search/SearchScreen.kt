@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -59,8 +61,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -119,6 +123,7 @@ fun SearchScreen(
     val resultsListState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     var confirmClearRecent by remember { mutableStateOf(false) }
+    var searchSource by rememberSaveable { mutableStateOf(SearchSourceFilter.ALL) }
 
     if (confirmClearRecent) {
         CliConfirmDialog(
@@ -175,18 +180,26 @@ fun SearchScreen(
             },
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+
+        SearchSourceFilterBar(
+            selected = searchSource,
+            onSelect = { searchSource = it },
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         TuiBlock(title = "Search Results", modifier = Modifier.weight(1f)) {
             if (query.isBlank()) {
-                if (recentSearches.isEmpty()) {
+                val filteredRecent = filterTracksBySearchSource(recentSearches, searchSource)
+                if (filteredRecent.isEmpty()) {
                     SearchIdleState()
                 } else {
                     RecentSearchesList(
-                        tracks = recentSearches,
+                        tracks = filteredRecent,
                         downloadedIds = downloadedIds,
                         playingTrackId = playingId,
-                        onTrackClick = { index -> viewModel.onPlayRecent(recentSearches, index) },
+                        onTrackClick = { index -> viewModel.onPlayRecent(filteredRecent, index) },
                         onClear = { confirmClearRecent = true },
                         onAddToQueue = { track ->
                             trackActions.swipeRight(track)
@@ -205,17 +218,24 @@ fun SearchScreen(
                 SearchIdleState()
             } else {
                 val results = state as? SearchUiState.Success
-                val songs = results?.tracks.orEmpty()
+                val songs = filterTracksBySearchSource(results?.tracks.orEmpty(), searchSource)
+                val showOnline = searchSource != SearchSourceFilter.LOCAL
                 SearchResultsList(
                     tracks = songs,
-                    playlists = playlists,
+                    playlists = if (showOnline) playlists else emptyList(),
+                    showPlaylistsSection = showOnline,
                     playlistStatus = playlistStatus,
                     onRetryPlaylists = viewModel::retryPlaylists,
                     playlistsExpanded = playlistsExpanded,
                     onTogglePlaylists = viewModel::togglePlaylistsExpanded,
                     onPlaylistClick = viewModel::openPlaylist,
-                    onlineLoading = state is SearchUiState.Loading || results?.onlineLoading == true,
-                    onlineError = (state as? SearchUiState.Error)?.message ?: results?.onlineError,
+                    onlineLoading = showOnline && (state is SearchUiState.Loading || results?.onlineLoading == true),
+                    onlineError =
+                        if (showOnline) {
+                            (state as? SearchUiState.Error)?.message ?: results?.onlineError
+                        } else {
+                            null
+                        },
                     onRetryOnline = viewModel::retrySearch,
                     listState = resultsListState,
                     downloadedIds = downloadedIds,
@@ -326,6 +346,7 @@ private fun SearchNoResultsState() {
 private fun SearchResultsList(
     tracks: List<Track>,
     playlists: List<HomeItem.Collection> = emptyList(),
+    showPlaylistsSection: Boolean = true,
     playlistStatus: OnlinePlaylistSnapshot,
     onRetryPlaylists: () -> Unit,
     playlistsExpanded: Boolean = false,
@@ -344,14 +365,16 @@ private fun SearchResultsList(
 ) {
     val accent = LocalAccentColor.current
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-        item(key = "playlists") {
-            CollapsiblePlaylistResults(
-                playlists = playlists,
-                expanded = playlistsExpanded,
-                onToggle = onTogglePlaylists,
-                onClick = onPlaylistClick,
-            ) {
-                PlaylistStatus(playlistStatus, playlists.isEmpty(), onRetryPlaylists)
+        if (showPlaylistsSection) {
+            item(key = "playlists") {
+                CollapsiblePlaylistResults(
+                    playlists = playlists,
+                    expanded = playlistsExpanded,
+                    onToggle = onTogglePlaylists,
+                    onClick = onPlaylistClick,
+                ) {
+                    PlaylistStatus(playlistStatus, playlists.isEmpty(), onRetryPlaylists)
+                }
             }
         }
         if (tracks.isEmpty() && !onlineLoading && onlineError == null) {
@@ -547,6 +570,55 @@ private fun OpenedSearchPlaylist(
 
 private const val SEARCH_FOCUS_FRAMES = 3
 private const val SOURCE_ICON_ALPHA = 0.72f
+
+private enum class SearchSourceFilter(
+    val label: String,
+) {
+    ALL("ALL"),
+    ONLINE("ONLINE"),
+    LOCAL("LOCAL"),
+}
+
+private fun filterTracksBySearchSource(
+    tracks: List<Track>,
+    source: SearchSourceFilter,
+): List<Track> =
+    when (source) {
+        SearchSourceFilter.ALL -> tracks
+        SearchSourceFilter.ONLINE -> tracks.filter { it.providerId != UnifiedSearchMerger.LOCAL_PROVIDER_ID }
+        SearchSourceFilter.LOCAL -> tracks.filter { it.providerId == UnifiedSearchMerger.LOCAL_PROVIDER_ID }
+    }
+
+@Suppress("FunctionNaming")
+@Composable
+private fun SearchSourceFilterBar(
+    selected: SearchSourceFilter,
+    onSelect: (SearchSourceFilter) -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        SearchSourceFilter.entries.forEach { option ->
+            val isSelected = option == selected
+            Text(
+                text = if (isSelected) "[● ${option.label}]" else "[ ${option.label} ]",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isSelected) accent else CliBeatsTextSecondary,
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .semantics { this.selected = isSelected }
+                        .border(1.dp, if (isSelected) accent else CliBeatsDivider)
+                        .clickable(role = Role.Tab) { onSelect(option) }
+                        .padding(vertical = 7.dp),
+            )
+        }
+    }
+}
 
 @Suppress("FunctionNaming")
 @Composable

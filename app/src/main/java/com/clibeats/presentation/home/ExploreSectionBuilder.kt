@@ -202,21 +202,26 @@ internal object ExploreSectionBuilder {
         val chartsShelf =
             loadedFeed.shelves.firstOrNull { it.title.contains("Charts", ignoreCase = true) }
         val chartItems = chartsShelf?.items?.filterIsInstance<HomeItem.Collection>().orEmpty()
-        // Always prioritize YouTube Music charts (1 browse call, 0 searches); Spotify charts only if signed in.
-        val topChartCollection =
-            chartItems.firstOrNull { !it.browseId.startsWith(HomeFeedRepository.SPOTIFY_PREFIX) }
-                ?: if (signedIn) {
-                    chartItems.firstOrNull()
-                        ?: HomeItem.Collection(
-                            browseId = HomeFeedRepository.SPOTIFY_PREFIX + HomeLanguage.globalChart.id,
-                            title = HomeLanguage.globalChart.name,
-                            subtitle = "Spotify · 50 songs",
-                            artworkUrl = null,
-                            kind = CollectionKind.PLAYLIST,
+        val ytCharts = chartItems.filterNot { it.browseId.startsWith(HomeFeedRepository.SPOTIFY_PREFIX) }
+        val spotifyCharts =
+            if (signedIn) {
+                chartItems.filter { it.browseId.startsWith(HomeFeedRepository.SPOTIFY_PREFIX) }
+                    .ifEmpty {
+                        listOf(
+                            HomeItem.Collection(
+                                browseId = HomeFeedRepository.SPOTIFY_PREFIX + HomeLanguage.globalChart.id,
+                                title = HomeLanguage.globalChart.name,
+                                subtitle = "Spotify · 50 songs",
+                                artworkUrl = null,
+                                kind = CollectionKind.PLAYLIST,
+                            ),
                         )
-                } else {
-                    null
-                }
+                    }
+            } else {
+                emptyList()
+            }
+        val chartsCollections = (ytCharts + spotifyCharts).distinctBy { it.browseId }
+        val topChartCollection = chartsCollections.firstOrNull()
 
         return BuiltExplore(
             section =
@@ -227,6 +232,7 @@ internal object ExploreSectionBuilder {
                     dailyMix = dailyMix,
                     newReleasesCollection = newReleasesCollection,
                     topChartCollection = topChartCollection,
+                    chartsCollections = chartsCollections,
                 ),
             collections = collections,
         )

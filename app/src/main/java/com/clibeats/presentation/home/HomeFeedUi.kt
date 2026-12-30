@@ -63,13 +63,6 @@ internal fun LazyListScope.homeFeed(
             }
         is FeedState.Loaded -> {
             val showExploreRecs = selectedMood == null && exploreActions != null && !explore.isEmpty
-            if (showExploreRecs) {
-                exploreRecommendations(
-                    explore = explore,
-                    playingTrackId = playingTrackId,
-                    actions = exploreActions!!,
-                )
-            }
             val hideDuplicateArtists = showExploreRecs && explore.artistsForYou.isNotEmpty()
             val visibleShelves =
                 if (hideDuplicateArtists) {
@@ -80,17 +73,75 @@ internal fun LazyListScope.homeFeed(
             if (visibleShelves.isEmpty() && !showExploreRecs && emptyText != null) {
                 item(key = "feed_empty") { FeedMessage(emptyText) }
             }
-            visibleShelves.forEachIndexed { index, shelf ->
-                item(key = "shelf_${index}_${shelf.title}") {
-                    ShelfTitle(shelf)
-                    if (shelf.items.all { it is HomeItem.Song }) {
-                        QuickResumeSection(shelf.title, shelf.songs, playingTrackId, actions)
-                    } else {
-                        ChartsSection(shelf, playingTrackId, actions)
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
+            if (showExploreRecs) {
+                orderedExploreFeed(
+                    visibleShelves = visibleShelves,
+                    explore = explore,
+                    playingTrackId = playingTrackId,
+                    actions = actions,
+                    exploreActions = exploreActions!!,
+                )
+            } else {
+                visibleShelves.forEachIndexed { index, shelf ->
+                    feedShelfItem(key = "shelf_${index}_${shelf.title}", shelf, playingTrackId, actions)
                 }
             }
         }
+    }
+}
+
+/**
+ * Visual hierarchy for Online Home: Daily Discover / Fresh finds → Trending → New Releases
+ * → Because you listen to → Artists for you → Charts, languages & remaining shelves.
+ */
+@Suppress("LongParameterList")
+private fun LazyListScope.orderedExploreFeed(
+    visibleShelves: List<com.clibeats.domain.model.HomeShelf>,
+    explore: ExploreSection,
+    playingTrackId: String?,
+    actions: FeedActions,
+    exploreActions: ExploreActions,
+) {
+    val trendingShelf = visibleShelves.firstOrNull { it.title.startsWith("Trending", ignoreCase = true) }
+    val newReleasesShelves =
+        visibleShelves.filter { shelf ->
+            shelf != trendingShelf &&
+                (
+                    shelf.title.contains("new release", ignoreCase = true) ||
+                        shelf.title.contains("new album", ignoreCase = true) ||
+                        shelf.title.contains("new music", ignoreCase = true)
+                )
+        }
+    val promoted = (listOfNotNull(trendingShelf) + newReleasesShelves).toSet()
+    val remainingShelves = visibleShelves.filterNot { it in promoted }
+
+    exploreFreshFinds(explore, playingTrackId, exploreActions)
+    trendingShelf?.let { shelf ->
+        feedShelfItem(key = "shelf_trending_${shelf.title}", shelf, playingTrackId, actions)
+    }
+    newReleasesShelves.forEachIndexed { idx, shelf ->
+        feedShelfItem(key = "shelf_new_${idx}_${shelf.title}", shelf, playingTrackId, actions)
+    }
+    exploreBecauseYouListen(explore, playingTrackId, exploreActions)
+    exploreArtistsForYou(explore, exploreActions)
+    remainingShelves.forEachIndexed { index, shelf ->
+        feedShelfItem(key = "shelf_${index}_${shelf.title}", shelf, playingTrackId, actions)
+    }
+}
+
+private fun LazyListScope.feedShelfItem(
+    key: String,
+    shelf: com.clibeats.domain.model.HomeShelf,
+    playingTrackId: String?,
+    actions: FeedActions,
+) {
+    item(key = key) {
+        ShelfTitle(shelf)
+        if (shelf.items.all { it is HomeItem.Song }) {
+            QuickResumeSection(shelf.title, shelf.songs, playingTrackId, actions)
+        } else {
+            ChartsSection(shelf, playingTrackId, actions)
+        }
+        Spacer(modifier = Modifier.height(12.dp))
     }
 }

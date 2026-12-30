@@ -1,5 +1,6 @@
 package com.clibeats.presentation.library
 
+import com.clibeats.domain.model.Playlist
 import com.clibeats.domain.model.Track
 
 sealed interface LibraryUiState {
@@ -11,6 +12,7 @@ sealed interface LibraryUiState {
         val tracks: List<Track>,
         val artists: List<ArtistGroup>,
         val albums: List<AlbumGroup>,
+        val folders: List<FolderGroup> = emptyList(),
     ) : LibraryUiState
 }
 
@@ -38,7 +40,17 @@ data class AlbumGroup(
     val key: String get() = "${title.lowercase()}|${artist.lowercase()}"
 }
 
-/** How Artists and Albums are ordered. */
+/** How Tracks (and tracks inside a Folder) are ordered. */
+enum class TrackSort(
+    val label: String,
+) {
+    RECENT("RECENT"),
+    A_TO_Z("A–Z"),
+    ARTIST("ARTIST"),
+    MOST_PLAYED("PLAYS"),
+}
+
+/** How Artists, Albums, and Folders are ordered. */
 enum class GroupSort(
     val label: String,
 ) {
@@ -48,7 +60,14 @@ enum class GroupSort(
     A_TO_Z("A–Z"),
 }
 
-/** An artist or album opened from the Library (its songs are looked up live, so they stay current). */
+/** Tracks loaded live for an `.m3u` / `.m3u8` / `.pls` playlist opened from inside a local folder. */
+data class OpenedFolderPlaylist(
+    val playlist: Playlist,
+    val folderPath: String,
+    val tracks: List<Track>,
+)
+
+/** An artist, album, folder, or folder playlist opened from the Library. */
 sealed interface OpenedGroup {
     data class Artist(
         val name: String,
@@ -56,5 +75,14 @@ sealed interface OpenedGroup {
 
     data class Album(
         val key: String,
+    ) : OpenedGroup
+
+    data class Folder(
+        val path: String,
+    ) : OpenedGroup
+
+    data class FolderPlaylist(
+        val playlistId: String,
+        val folderPath: String,
     ) : OpenedGroup
 }

@@ -215,6 +215,7 @@ internal fun OpenedCollectionView(
     playingTrackId: String?,
     downloadedIds: Set<String>,
     onSongMenu: (Track) -> Unit,
+    onRefresh: (() -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
     var bulkAddTracks by remember { mutableStateOf<List<Track>?>(null) }
@@ -260,15 +261,14 @@ internal fun OpenedCollectionView(
             if (opened.failed) {
                 listOf("[ RETRY ]" to onRetry)
             } else if (tracks.isEmpty()) {
-                emptyList()
+                listOfNotNull(onRefresh?.let { "[ ↻ SYNC ]" to it })
             } else {
-                listOf(
-                    "[ ▶ PLAY ]" to { onPlay(tracks, 0, opened.title) },
-                    "[ ⤨ SHUFFLE ]" to { onPlay(tracks.shuffled(), 0, opened.title) },
-                    "[ + SAVE ]" to {
-                        onSave(opened.title, tracks)
-                    },
-                )
+                buildList {
+                    add("[ ▶ PLAY ]" to { onPlay(tracks, 0, opened.title) })
+                    add("[ ⤨ SHUFFLE ]" to { onPlay(tracks.shuffled(), 0, opened.title) })
+                    onRefresh?.let { add("[ ↻ SYNC ]" to it) }
+                    add("[ + SAVE ]" to { onSave(opened.title, tracks) })
+                }
             },
         coverUrl = opened.item.artworkUrl,
         downloadedIds = downloadedIds,

@@ -331,7 +331,7 @@ fun SettingsScreen(
                         account =
                             youTubeAccount?.let { acc ->
                                 "Signed in · ${acc.accountName ?: acc.accountHandle ?: "YouTube Music"}"
-                            } ?: "Not signed in · sync playlists & prevent rate limits",
+                            } ?: "YouTube Music · sync playlists & avoid rate limits",
                         localMusic = localMusicSummary(localFolders.size, localTrackCount),
                         gestures =
                             "Right: ${gestures.songSwipeRight.short()} \u00b7 " +
@@ -407,7 +407,11 @@ fun SettingsScreen(
                                 localFolders = localFolders,
                                 scanStatus = scanStatus,
                                 localTrackCount = localTrackCount,
-                                onAddFolder = { pickFolder.launch(null) },
+                                onAddFolder = {
+                                    pickFolder.launch(
+                                        com.clibeats.presentation.onboarding.defaultMusicFolderUri(),
+                                    )
+                                },
                                 onRemoveFolder = { folderToRemove = it },
                                 onRescan = viewModel::rescanLocalMusic,
                             )
@@ -576,7 +580,13 @@ private fun SettingsList(
             rows =
                 listOf(
                     {
-                        SettingsNavRow(Icons.Outlined.AccountCircle, "YouTube Music", summary.account) {
+                        val title =
+                            if (summary.account.startsWith("Signed in")) {
+                                "Google Account"
+                            } else {
+                                "Sign in with Google"
+                            }
+                        SettingsNavRow(Icons.Outlined.AccountCircle, title, summary.account) {
                             onOpen(SettingsSection.ACCOUNT)
                         }
                     },

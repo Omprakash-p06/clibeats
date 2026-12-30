@@ -96,4 +96,37 @@ class LibraryViewModelTest {
 
             verify(playbackRepository).playFrom(listOf(t2), 0, "Library")
         }
+
+    @Test
+    fun `folders mode builds folder groups and stepBack navigates FolderPlaylist to Folder to root`() =
+        runTest {
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                viewModel.uiState.collect {}
+            }
+            val local =
+                Track(
+                    id = "local:primary:Music/Chill/song.mp3",
+                    title = "Chill",
+                    artist = "Artist",
+                    album = "Album",
+                    durationMs = 180_000L,
+                    artworkUrl = null,
+                    streamUrl = null,
+                    providerId = "local",
+                )
+            fakeLocalTracksFlow.value = listOf(local)
+            viewModel.setMode(LibraryMode.FOLDERS)
+            testDispatcher.scheduler.runCurrent()
+
+            val success = viewModel.uiState.value as LibraryUiState.Success
+            assertThat(success.folders).hasSize(1)
+            assertThat(success.folders[0].path).isEqualTo("Music/Chill")
+
+            viewModel.open(OpenedGroup.FolderPlaylist("localpl:primary:Music/Chill/list.m3u8", "Music/Chill"))
+            assertThat(viewModel.stepBack()).isTrue()
+            assertThat(viewModel.opened.value).isEqualTo(OpenedGroup.Folder("Music/Chill"))
+            assertThat(viewModel.stepBack()).isTrue()
+            assertThat(viewModel.opened.value).isNull()
+            assertThat(viewModel.stepBack()).isFalse()
+        }
 }

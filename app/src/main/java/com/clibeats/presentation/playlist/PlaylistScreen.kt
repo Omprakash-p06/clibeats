@@ -138,12 +138,13 @@ fun PlaylistScreen(
             opened = ytCollection,
             onBack = viewModel::closeYouTubePlaylist,
             onPlay = viewModel::playPlaylist,
-            onRetry = { viewModel.openYouTubePlaylist(ytCollection.item) },
+            onRetry = { viewModel.openYouTubePlaylist(ytCollection.item, forceRefresh = true) },
             onSave = viewModel::saveYouTubePlaylistLocally,
             trackActions = trackActions,
             playingTrackId = playingId,
             downloadedIds = downloadedIds,
             onSongMenu = { addToPlaylistTrack = it },
+            onRefresh = { viewModel.openYouTubePlaylist(ytCollection.item, forceRefresh = true) },
         )
         addToPlaylistTrack?.let { track ->
             SongActionsSheet(track = track, onDismiss = { addToPlaylistTrack = null })
@@ -324,8 +325,8 @@ fun PlaylistScreen(
                             youTubePlaylists = youTubePlaylists,
                             youTubePlaylistsLoading = youTubePlaylistsLoading,
                             youTubePlaylistsError = youTubePlaylistsError,
-                            onYouTubePlaylistClick = viewModel::openYouTubePlaylist,
-                            onRefreshYouTubePlaylists = viewModel::refreshYouTubePlaylists,
+                            onYouTubePlaylistClick = { viewModel.openYouTubePlaylist(it) },
+                            onRefreshYouTubePlaylists = { viewModel.refreshYouTubePlaylists(userInitiated = true) },
                         )
                 }
             }

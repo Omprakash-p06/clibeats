@@ -11,6 +11,7 @@ data class ExploreSection(
     val dailyMix: List<Track> = emptyList(),
     val newReleasesCollection: HomeItem.Collection? = null,
     val topChartCollection: HomeItem.Collection? = null,
+    val chartsCollections: List<HomeItem.Collection> = emptyList(),
 ) {
     val isEmpty: Boolean
         get() =
@@ -19,7 +20,8 @@ data class ExploreSection(
                 freshFinds == null &&
                 dailyMix.isEmpty() &&
                 newReleasesCollection == null &&
-                topChartCollection == null
+                topChartCollection == null &&
+                chartsCollections.isEmpty()
 }
 
 data class ExploreArtist(

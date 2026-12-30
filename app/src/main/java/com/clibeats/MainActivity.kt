@@ -232,6 +232,29 @@ private fun AppContent(
     LaunchedEffect(Unit) { updateViewModel.onAppStart() }
     UpdatePrompt(viewModel = updateViewModel)
 
+    val signInPromptViewModel: com.clibeats.presentation.settings.GoogleSignInPromptViewModel = hiltViewModel()
+    val shouldPromptSignIn by signInPromptViewModel.shouldPrompt.collectAsStateWithLifecycle()
+    var showStartupSignInWebView by remember { mutableStateOf(false) }
+    if (shouldPromptSignIn && !showStartupSignInWebView) {
+        com.clibeats.presentation.settings.GoogleSignInBenefitsDialog(
+            isStartupPrompt = true,
+            onContinue = {
+                signInPromptViewModel.dismissPrompt()
+                showStartupSignInWebView = true
+            },
+            onDismiss = signInPromptViewModel::dismissPrompt,
+        )
+    }
+    if (showStartupSignInWebView) {
+        com.clibeats.presentation.settings.YouTubeSignInDialog(
+            onSignedIn = { session ->
+                showStartupSignInWebView = false
+                signInPromptViewModel.onSignedIn(session)
+            },
+            onDismiss = { showStartupSignInWebView = false },
+        )
+    }
+
     BackHandler(enabled = !showLinkImport && router.canGoBack) { router.popBack() }
     BackHandler(enabled = showLinkImport) { linkViewModel.closeImport() }
 

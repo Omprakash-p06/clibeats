@@ -95,7 +95,7 @@ class PlaylistViewModel
             }
         }
 
-        fun refreshYouTubePlaylists() {
+        fun refreshYouTubePlaylists(userInitiated: Boolean = false) {
             val provider = youTubeMusicProvider ?: return
             if (youTubeAuthStore?.isSignedIn != true) return
             ytLoadJob?.cancel()
@@ -103,21 +103,43 @@ class PlaylistViewModel
                 viewModelScope.launch {
                     _youTubePlaylistsLoading.value = true
                     _youTubePlaylistsError.value = false
+                    val previousIds = _youTubePlaylists.value.map { it.browseId }
                     val loaded = runCatching { provider.likedPlaylists() }.getOrNull()
                     _youTubePlaylistsLoading.value = false
                     if (loaded != null) {
+                        val allIds = (previousIds + loaded.map { it.browseId }).distinct()
+                        if (userInitiated) {
+                            runCatching { homeFeedRepository?.invalidateCollections(allIds) }
+                        }
                         _youTubePlaylists.value = loaded
+                        _openedYouTube.value?.let { current ->
+                            if (userInitiated) openYouTubePlaylist(current.item, forceRefresh = true)
+                        }
+                        if (userInitiated) {
+                            val noun = if (loaded.size == 1) "playlist" else "playlists"
+                            notices.show("Synced ${loaded.size} YouTube Music $noun")
+                        }
                     } else {
                         _youTubePlaylistsError.value = true
+                        if (userInitiated) notices.error("Couldn't sync YouTube Music playlists")
                     }
                 }
         }
 
-        fun openYouTubePlaylist(item: HomeItem.Collection) {
+        fun openYouTubePlaylist(
+            item: HomeItem.Collection,
+            forceRefresh: Boolean = false,
+        ) {
             val repo = homeFeedRepository ?: return
             ytOpenJob?.cancel()
             ytOpenJob =
-                _openedYouTube.loadCollection(viewModelScope, repo, networkMonitor, item) {
+                _openedYouTube.loadCollection(
+                    scope = viewModelScope,
+                    repo = repo,
+                    monitor = networkMonitor,
+                    item = item,
+                    forceRefresh = forceRefresh,
+                ) {
                     // No background multi-track stream warming.
                 }
         }

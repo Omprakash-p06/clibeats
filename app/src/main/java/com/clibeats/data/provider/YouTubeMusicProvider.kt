@@ -217,18 +217,33 @@ class YouTubeMusicProvider
             }.getOrNull()
 
         /**
-         * A playlist ("VL...") or album ("MPREb_...") page: its name and songs (the first page, about 100).
+         * A playlist ("VL...") or album ("MPREb_...") page: its name and songs (following continuations up
+         * to [MAX_PLAYLIST_CONTINUATIONS] pages so larger user playlists sync completely).
          * Null when YouTube Music can't be reached.
          */
         suspend fun page(browseId: String): Pair<String, List<Track>>? =
             runCatchingCancellable {
                 val response = browse(BrowseRequest.page(browseId))
                 val title = response.pageTitle().orEmpty()
-                val tracks = response.playlistTracks()
                 val artist = response.pageArtist().orEmpty()
                 val cover = response.pageCover()
+                val visitor = response.responseContext?.visitorData
+                val collected = LinkedHashMap<String, Track>()
+                response.playlistTracks().forEach { collected.putIfAbsent(it.id, it) }
+                var token = response.contents?.feedContinuation()
+                repeat(MAX_PLAYLIST_CONTINUATIONS) {
+                    val current = token ?: return@repeat
+                    val next = runCatchingCancellable { browseContinuation(current, visitor) }.getOrNull()
+                    val cont = next?.continuationContents
+                    if (cont == null) {
+                        token = null
+                        return@repeat
+                    }
+                    cont.playlistTracks().forEach { collected.putIfAbsent(it.id, it) }
+                    token = cont.feedContinuation()
+                }
                 title to
-                    tracks.map {
+                    collected.values.map {
                         it.copy(
                             artist = it.artist.ifBlank { artist },
                             album = it.album.ifBlank { if (browseId.startsWith(ALBUM_PREFIX)) title else "" },
@@ -1255,3 +1270,4 @@ private const val SEARCH_CACHE_MAX_ENTRIES = 32
 private const val SEARCH_RATE_LIMIT_COOLDOWN_MS = 90_000L
 private const val LIKED_PLAYLISTS_BROWSE_ID = "FEmusic_liked_playlists"
 private const val MAX_LIBRARY_PLAYLIST_PAGES = 2
+private const val MAX_PLAYLIST_CONTINUATIONS = 5

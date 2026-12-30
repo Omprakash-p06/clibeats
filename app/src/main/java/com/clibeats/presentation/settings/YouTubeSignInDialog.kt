@@ -104,7 +104,7 @@ internal fun YouTubeSignInDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "> YOUTUBE MUSIC SIGN IN",
+                    text = "> SIGN IN WITH GOOGLE · YOUTUBE MUSIC",
                     style = MaterialTheme.typography.labelLarge,
                     color = accent,
                 )

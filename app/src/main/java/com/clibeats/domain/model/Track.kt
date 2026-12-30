@@ -14,4 +14,6 @@ data class Track(
     val providerId: String,
     /** A music video rather than the official audio track (YouTube Music only; not stored). */
     val isVideo: Boolean = false,
+    /** File modification / local cache timestamp (epoch ms) used for Recent ordering of local tracks. */
+    val addedAt: Long = 0L,
 )

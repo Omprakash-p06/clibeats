@@ -87,7 +87,11 @@ fun HomeScreen(
     // on the Home page itself, switches the source Online <-> Local.
     LaunchedEffect(toggleSourceRequested) {
         if (toggleSourceRequested) {
-            if (homeViewModel.opened.value != null) homeViewModel.closeCollection() else homeViewModel.toggleSource()
+            when {
+                homeViewModel.opened.value != null -> homeViewModel.closeCollection()
+                homeViewModel.chartsHubOpen.value -> homeViewModel.closeChartsHub()
+                else -> homeViewModel.toggleSource()
+            }
             onToggleSourceHandled()
         }
     }
@@ -109,6 +113,7 @@ fun HomeScreen(
     val moods by homeViewModel.moods.collectAsStateWithLifecycle()
     val selectedMood by homeViewModel.selectedMood.collectAsStateWithLifecycle()
     val opened by homeViewModel.opened.collectAsStateWithLifecycle()
+    val chartsHubOpen by homeViewModel.chartsHubOpen.collectAsStateWithLifecycle()
     val localHome by homeViewModel.local.collectAsStateWithLifecycle()
     val languages by homeViewModel.languages.collectAsStateWithLifecycle()
     val localSetup by homeViewModel.localSetup.collectAsStateWithLifecycle()
@@ -137,7 +142,7 @@ fun HomeScreen(
         SongActionsSheet(track = track, onDismiss = { addToPlaylistTrack = null })
     }
 
-    // A playlist or album opened from a card shows over Home; Back returns to the same spot.
+    // A playlist or album opened from a card (or from Charts Hub) shows over Home; Back returns to the same spot.
     opened?.let { collection ->
         OpenedCollectionView(
             opened = collection,
@@ -149,6 +154,15 @@ fun HomeScreen(
             playingTrackId = playingId,
             downloadedIds = downloadedIds,
             onSongMenu = { addToPlaylistTrack = it },
+        )
+        return
+    }
+    if (chartsHubOpen) {
+        ChartsHubView(
+            charts = explore.chartsCollections,
+            isSignedIn = homeViewModel.isSignedIn,
+            onBack = homeViewModel::closeChartsHub,
+            onOpenChart = homeViewModel::openCollection,
         )
         return
     }
@@ -173,6 +187,7 @@ fun HomeScreen(
                 playMix = homeViewModel::playCollection,
                 songMenu = { addToPlaylistTrack = it },
                 openCollection = homeViewModel::openCollection,
+                openChartsHub = homeViewModel::openChartsHub,
                 editLanguages = { pickLanguages = true },
                 rowState = { name -> rowStates.getOrPut(name) { LazyListState() } },
             )
@@ -276,7 +291,12 @@ fun HomeScreen(
                     actionDescription = if (isLocalHome) "Refresh home" else "Refresh explore",
                 )
                 localHome?.takeIf { it.allSongs.isEmpty() }?.let {
-                    LocalSetupCard(setup = localSetup, onChooseFolder = { pickMusicFolder.launch(null) })
+                    LocalSetupCard(
+                        setup = localSetup,
+                        onChooseFolder = {
+                            pickMusicFolder.launch(com.clibeats.presentation.onboarding.defaultMusicFolderUri())
+                        },
+                    )
                 }
                 localHome?.takeIf { it.allSongs.isNotEmpty() }?.let { page ->
                     LocalQuickActions(

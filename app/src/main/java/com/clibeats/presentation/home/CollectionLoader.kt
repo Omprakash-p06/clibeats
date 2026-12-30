@@ -17,23 +17,29 @@ import kotlinx.coroutines.launch
 private const val CHART_TIMEOUT_MS = 120_000L
 private const val PAGE_TIMEOUT_MS = 20_000L
 
+@Suppress("LongParameterList")
 internal fun MutableStateFlow<OpenedCollection?>.loadCollection(
     scope: CoroutineScope,
     repo: HomeFeedRepository,
     monitor: NetworkMonitor?,
     item: HomeItem.Collection,
+    forceRefresh: Boolean = false,
     warm: suspend (List<Track>) -> Unit,
 ): Job {
     val chart = item.browseId.startsWith(HomeFeedRepository.SPOTIFY_PREFIX)
     val initial = value?.takeIf { it.item == item } ?: OpenedCollection(item)
-    value = initial.copy(failed = false)
+    value =
+        initial.copy(
+            failed = false,
+            progress = if (forceRefresh && !chart) "Syncing…" else initial.progress,
+        )
     return scope.launch {
         val fail = { value = value?.copy(failed = true, progress = null) }
         recoverOnConnection(monitor?.connections, { fail() }, if (chart) CHART_TIMEOUT_MS else PAGE_TIMEOUT_MS) {
             if (chart) {
                 loadChart(repo, item)
             } else {
-                val page = repo.collection(item.browseId)
+                val page = repo.collection(item.browseId, forceRefresh = forceRefresh)
                 currentCoroutineContext().ensureActive()
                 if (page == null || page.second.isEmpty()) {
                     fail()

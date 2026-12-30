@@ -63,6 +63,9 @@ class AppPreferences
             val LYRICS_TRANSLATE = booleanPreferencesKey("lyrics_translate")
             val LIBRARY_ARTIST_SORT = stringPreferencesKey("library_artist_sort")
             val LIBRARY_ALBUM_SORT = stringPreferencesKey("library_album_sort")
+            val LIBRARY_TRACK_SORT = stringPreferencesKey("library_track_sort")
+            val LIBRARY_FOLDER_SORT = stringPreferencesKey("library_folder_sort")
+            val GOOGLE_SIGN_IN_PROMPT_V3_SHOWN = booleanPreferencesKey("google_sign_in_prompt_v3_shown")
             val SECONDARY_RIGHT = stringPreferencesKey("song_secondary_right")
             val SECONDARY_LEFT = stringPreferencesKey("song_secondary_left")
             val GESTURE_SONG_RIGHT = stringPreferencesKey("gesture_song_right_action")
@@ -704,15 +707,33 @@ class AppPreferences
         /** Library Artists / Albums layout (a PlaylistViewMode name); null = default. */
         val libraryGroupView: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_GROUP_VIEW] }
 
-        /** Library sort for Artists and for Albums, each remembered on its own. */
+        /** Library sort for Artists, Albums, Tracks, and Folders, each remembered on its own. */
         val libraryArtistSort: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_ARTIST_SORT] }
         val libraryAlbumSort: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_ALBUM_SORT] }
+        val libraryTrackSort: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_TRACK_SORT] }
+        val libraryFolderSort: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_FOLDER_SORT] }
+
+        /** True once the one-time v3.0.0 Google sign-in prompt has been shown or dismissed. */
+        val googleSignInPromptShown: Flow<Boolean> =
+            dataStore.data.map { it[Keys.GOOGLE_SIGN_IN_PROMPT_V3_SHOWN] ?: false }
+
+        suspend fun markGoogleSignInPromptShown() {
+            dataStore.edit { it[Keys.GOOGLE_SIGN_IN_PROMPT_V3_SHOWN] = true }
+        }
 
         suspend fun setLibrarySort(
             albums: Boolean,
             name: String,
         ) {
             dataStore.edit { it[if (albums) Keys.LIBRARY_ALBUM_SORT else Keys.LIBRARY_ARTIST_SORT] = name }
+        }
+
+        suspend fun setLibraryTrackSort(name: String) {
+            dataStore.edit { it[Keys.LIBRARY_TRACK_SORT] = name }
+        }
+
+        suspend fun setLibraryFolderSort(name: String) {
+            dataStore.edit { it[Keys.LIBRARY_FOLDER_SORT] = name }
         }
 
         suspend fun setLibraryGroupView(name: String) {
@@ -779,6 +800,7 @@ private val NOT_BACKED_UP =
         "local_music_tree_uris",
         // Restoring from the setup screen must not close setup before a folder and source are picked.
         "onboarding_done",
+        "google_sign_in_prompt_v3_shown",
         "recent_search_tracks",
         "update_last_check_at",
         "update_etag",

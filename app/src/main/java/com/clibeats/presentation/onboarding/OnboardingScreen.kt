@@ -4,7 +4,9 @@ package com.clibeats.presentation.onboarding
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -45,6 +48,14 @@ import com.clibeats.presentation.theme.CliBeatsTextSecondary
 import com.clibeats.presentation.theme.CliBeatsThemeMode
 
 private const val STEP_COUNT = 3
+private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+private const val DEFAULT_MUSIC_DOC_ID = "primary:Music"
+
+/** Points Android's SAF folder picker directly at `Internal Storage / Music` by default. */
+internal fun defaultMusicFolderUri(): Uri? =
+    runCatching {
+        DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_AUTHORITY, DEFAULT_MUSIC_DOC_ID)
+    }.getOrNull()
 
 /** Backup files show up under different types depending on the app that saved or shared them. */
 private val BACKUP_MIME_TYPES = arrayOf("application/json", "text/plain", "application/octet-stream")
@@ -58,18 +69,23 @@ fun OnboardingScreen(
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     var useLocal by rememberSaveable { mutableStateOf(false) }
+    var defaultMusicSelected by rememberSaveable { mutableStateOf(true) }
+    var advanceAfterPick by remember { mutableStateOf(false) }
     val folderName by viewModel.folderName.collectAsStateWithLifecycle()
     val canRestore by viewModel.canRestore.collectAsStateWithLifecycle()
     val restoreMessage by viewModel.restoreMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val folderPicker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            val shouldAdvance = advanceAfterPick
+            advanceAfterPick = false
             if (uri != null) {
                 runCatching {
                     context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 // Picking a folder doesn't change the default source: Online stays selected in step 3.
                 viewModel.onFolderPicked(uri)
+                if (shouldAdvance && step == 1) step++
             }
         }
     // After a reinstall the Downloads copy belongs to the old install, so it is opened through the picker.
@@ -129,15 +145,37 @@ fun OnboardingScreen(
                 TuiBlock(title = "Where Is Your Music?", isActive = true) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "Pick the folder that holds your music files (FLAC, MP3, WAV, M4A...). " +
-                                "Playlist files (.m3u/.m3u8) inside it are imported too.",
+                            "Internal Storage / Music is selected by default. " +
+                                "Audio files (FLAC, MP3, WAV, M4A...) and .m3u/.m3u8 playlists inside it " +
+                                "are imported automatically.",
                             style = MaterialTheme.typography.bodySmall,
                             color = CliBeatsTextPrimary,
                         )
                         Choice(
-                            label = folderName?.let { "Folder: $it  (scanning...)" } ?: "[ CHOOSE FOLDER ]",
-                            selected = folderName != null,
-                            onClick = { folderPicker.launch(null) },
+                            label =
+                                if (folderName != null && defaultMusicSelected) {
+                                    "Internal Storage / $folderName  (scanning...)"
+                                } else {
+                                    "Internal Storage / Music  (default)"
+                                },
+                            selected = defaultMusicSelected,
+                            onClick = {
+                                defaultMusicSelected = true
+                                folderPicker.launch(defaultMusicFolderUri())
+                            },
+                        )
+                        Choice(
+                            label =
+                                if (folderName != null && !defaultMusicSelected) {
+                                    "Folder: $folderName  (scanning...)"
+                                } else {
+                                    "[ CHOOSE ANOTHER FOLDER ]"
+                                },
+                            selected = !defaultMusicSelected && folderName != null,
+                            onClick = {
+                                defaultMusicSelected = false
+                                folderPicker.launch(defaultMusicFolderUri())
+                            },
                         )
                         if (canRestore) {
                             Choice(
@@ -172,7 +210,11 @@ fun OnboardingScreen(
                             )
                         }
                         Text(
-                            "Optional. You can do this later in Settings → Local Music.",
+                            if (folderName == null && defaultMusicSelected) {
+                                "Tap [ NEXT > ] to grant access to Internal Storage / Music, or Skip below."
+                            } else {
+                                "Optional. You can change folders anytime in Settings → Local Music."
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = CliBeatsTextSecondary,
                         )
@@ -195,15 +237,24 @@ fun OnboardingScreen(
                 Spacer(modifier = Modifier.height(1.dp))
             }
             val last = step == STEP_COUNT - 1
-            NavButton(
-                text =
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (step == 1 && folderName == null) {
+                    NavButton("[ SKIP ]") { step++ }
+                }
+                NavButton(
+                    text = if (last) "[ DONE ]" else "[ NEXT > ]",
+                    primary = true,
+                ) {
                     when {
-                        last -> "[ DONE ]"
-                        step == 1 && folderName == null -> "[ SKIP > ]"
-                        else -> "[ NEXT > ]"
-                    },
-                primary = true,
-            ) { if (last) finish() else step++ }
+                        last -> finish()
+                        step == 1 && folderName == null && defaultMusicSelected -> {
+                            advanceAfterPick = true
+                            folderPicker.launch(defaultMusicFolderUri())
+                        }
+                        else -> step++
+                    }
+                }
+            }
         }
     }
 }

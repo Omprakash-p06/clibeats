@@ -212,12 +212,13 @@ fun VideoDetails.toTrack(): Track? {
 }
 
 /** Songs of a playlist page (e.g. a chart), in order; items without a video id are skipped. */
-fun BrowseResponse.playlistTracks(): List<Track> {
-    val root = contents ?: return emptyList()
-    return findAll(root, "musicResponsiveListItemRenderer")
+fun BrowseResponse.playlistTracks(): List<Track> = contents?.playlistTracks().orEmpty()
+
+/** Songs from any playlist page or continuation [JsonElement], in order. */
+fun JsonElement.playlistTracks(): List<Track> =
+    findAll(this, "musicResponsiveListItemRenderer")
         .mapNotNull { it.parseTrack() }
         .distinctBy { it.id }
-}
 
 /** Token for the next page of a radio (`nextRadioContinuationData`), or null on the last page. */
 fun JsonElement.radioContinuation(): String? =

@@ -60,10 +60,19 @@ internal class DailyCollections(
             }
         }
 
+    /** Deletes today's cached page for [key] so the next open fetches fresh tracks from YouTube Music. */
+    suspend fun invalidatePage(key: String) {
+        access("page:$key") { entry -> entry.delete() }
+    }
+
     class Entry(
         private val file: File,
         private val json: Json = Json { ignoreUnknownKeys = true },
     ) {
+        fun delete() {
+            runCatching { file.delete() }
+        }
+
         fun read(): DailyCollection? =
             runCatching {
                 val text = file.readText()

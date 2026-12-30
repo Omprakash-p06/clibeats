@@ -153,19 +153,29 @@ class HomeFeedRepository
             }
 
         /** A playlist, album, artist, or virtual Explore page: its name and songs. Null when offline. */
-        suspend fun collection(browseId: String): Pair<String, List<Track>>? =
+        suspend fun collection(
+            browseId: String,
+            forceRefresh: Boolean = false,
+        ): Pair<String, List<Track>>? =
             withContext(Dispatchers.IO) {
                 when {
-                    browseId == EXPLORE_NEW_RELEASES_ID -> newReleasesCollectionPage()
+                    browseId == EXPLORE_NEW_RELEASES_ID -> newReleasesCollectionPage(forceRefresh = forceRefresh)
                     browseId.startsWith(EXPLORE_ARTIST_PREFIX) -> {
                         val artistName = browseId.removePrefix(EXPLORE_ARTIST_PREFIX)
-                        daily.page(browseId) {
+                        daily.page(browseId, forceRefresh = forceRefresh) {
                             youTube.artistSongs(artistName)?.takeIf { it.isNotEmpty() }?.let { artistName to it }
                         }
                     }
-                    else -> daily.page(browseId) { youTube.page(browseId) }
+                    else -> daily.page(browseId, forceRefresh = forceRefresh) { youTube.page(browseId) }
                 }
             }
+
+        /** Clears today's cached track lists for [browseIds] so user-triggered Sync fetches live updates. */
+        suspend fun invalidateCollections(browseIds: Collection<String>) {
+            withContext(Dispatchers.IO) {
+                browseIds.distinct().forEach { browseId -> daily.invalidatePage(browseId) }
+            }
+        }
 
         /**
          * Dynamic track recommendations seeded from [seed], cached once per calendar day per seed
@@ -369,9 +379,9 @@ class HomeFeedRepository
                 val home = UserLocale.gl
                 val countries =
                     if (signedIn) {
-                        (listOf(home) + languages.map { it.chartCountry }).distinct()
+                        (listOf(home, GLOBAL_COUNTRY) + languages.map { it.chartCountry }).distinct()
                     } else {
-                        listOf(home)
+                        listOf(home, GLOBAL_COUNTRY).distinct()
                     }
                 val youtube = countries.map { country -> async { country to youTubeCharts(country, languages) } }
 
@@ -408,9 +418,11 @@ class HomeFeedRepository
                         .takeIf { it.isNotEmpty() }
                         ?.let { HomeShelf("Trending in $place", TRENDING_STRAP, it) }
 
+                // Keep all YouTube charts (including the top country chart) so the Charts & Top 50 hub
+                // always presents a complete catalog of charts to drill into.
                 val youTubeCards =
                     countries.flatMap { byCountry[it].orEmpty() }
-                        .filterNot { trending != null && it == trendingCard }
+                        .distinctBy { it.browseId }
                         .ifEmpty { homeCards }
                 val spotifyCards = spotifyDeferred.awaitAll().filterNotNull()
                 // YouTube Music charts first, then Spotify Top 50 charts (signed-in only).
@@ -521,7 +533,9 @@ class HomeFeedRepository
                     card.title.startsWith(WEEKLY_CHART, ignoreCase = true) &&
                         languages.any { card.title.endsWith(it.label, ignoreCase = true) }
                 }
-            return (general + perLanguage).distinctBy { it.browseId }.ifEmpty { cards.take(FALLBACK_CHART_CARDS) }
+            val combined = (general + perLanguage).distinctBy { it.browseId }
+            val extras = cards.filterNot { c -> combined.any { it.browseId == c.browseId } }
+            return (combined + extras).take(MAX_CHARTS_PER_COUNTRY)
         }
 
         // ── Feed pages ──
@@ -630,7 +644,8 @@ class HomeFeedRepository
             private const val CHARTS_STRAP_AUTH = "YOUTUBE CHARTS FIRST · SPOTIFY TOP 50 DAILY CACHED"
             private const val CHARTS_STRAP_ANON = "YOUTUBE MUSIC CHARTS · SIGN IN FOR SPOTIFY TOP 50"
             private val GENERAL_CHARTS = listOf(DAILY_TOP, TOP_SONGS, TOP_100, TRENDING)
-            private const val FALLBACK_CHART_CARDS = 4
+            private const val GLOBAL_COUNTRY = "ZZ"
+            private const val MAX_CHARTS_PER_COUNTRY = 6
             private const val MAX_LANGUAGE_ROWS_AUTH = 6
             private const val MAX_LANGUAGE_ROWS_ANON = 2
             private const val ROW_SONGS = 20

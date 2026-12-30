@@ -76,6 +76,7 @@ internal class ExploreActions(
     val playMix: (tracks: List<Track>, index: Int, source: String) -> Unit,
     val songMenu: (Track) -> Unit,
     val openCollection: (HomeItem.Collection) -> Unit,
+    val openChartsHub: () -> Unit = {},
     val editLanguages: () -> Unit,
     val rowState: ((String) -> LazyListState)? = null,
 )
@@ -96,23 +97,29 @@ internal fun LazyListScope.browseDiscoverBoxes(
     }
 }
 
-@Suppress("LongParameterList")
-internal fun LazyListScope.exploreRecommendations(
+internal fun LazyListScope.exploreFreshFinds(
     explore: ExploreSection,
     playingTrackId: String?,
     actions: ExploreActions,
 ) {
-    if (explore.artistsForYou.isNotEmpty()) {
-        item(key = "explore_artists_for_you") {
-            ArtistsForYouSection(
-                artists = explore.artistsForYou,
-                rowState = actions.rowState?.invoke("explore_artists"),
-                onOpen = actions.openCollection,
+    explore.freshFinds?.let { mix ->
+        item(key = "explore_fresh_finds") {
+            ExploreMixSection(
+                mix = mix,
+                playingTrackId = playingTrackId,
+                rowState = actions.rowState?.invoke("explore_fresh"),
+                actions = actions,
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
+}
 
+internal fun LazyListScope.exploreBecauseYouListen(
+    explore: ExploreSection,
+    playingTrackId: String?,
+    actions: ExploreActions,
+) {
     explore.becauseYouListenTo?.let { mix ->
         item(key = "explore_because_you_listen") {
             ExploreMixSection(
@@ -124,14 +131,18 @@ internal fun LazyListScope.exploreRecommendations(
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
+}
 
-    explore.freshFinds?.let { mix ->
-        item(key = "explore_fresh_finds") {
-            ExploreMixSection(
-                mix = mix,
-                playingTrackId = playingTrackId,
-                rowState = actions.rowState?.invoke("explore_fresh"),
-                actions = actions,
+internal fun LazyListScope.exploreArtistsForYou(
+    explore: ExploreSection,
+    actions: ExploreActions,
+) {
+    if (explore.artistsForYou.isNotEmpty()) {
+        item(key = "explore_artists_for_you") {
+            ArtistsForYouSection(
+                artists = explore.artistsForYou,
+                rowState = actions.rowState?.invoke("explore_artists"),
+                onOpen = actions.openCollection,
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -500,13 +511,19 @@ private fun BrowseDiscoverSection(
                 modifier = Modifier.weight(1f),
                 onClick = { explore.newReleasesCollection?.let(actions.openCollection) },
             )
+            val chartsCount = explore.chartsCollections.size
             DiscoverTile(
                 title = "Charts & Top 50",
-                subtitle = explore.topChartCollection?.title ?: "YouTube & top charts",
+                subtitle =
+                    when {
+                        chartsCount > 1 -> "$chartsCount charts · YouTube & Top 50"
+                        explore.topChartCollection != null -> explore.topChartCollection.title
+                        else -> "YouTube & top charts"
+                    },
                 icon = Icons.AutoMirrored.Outlined.TrendingUp,
                 tint = Color(0xFF4ADE80),
                 modifier = Modifier.weight(1f),
-                onClick = { explore.topChartCollection?.let(actions.openCollection) },
+                onClick = actions.openChartsHub,
             )
         }
         Spacer(modifier = Modifier.height(10.dp))
