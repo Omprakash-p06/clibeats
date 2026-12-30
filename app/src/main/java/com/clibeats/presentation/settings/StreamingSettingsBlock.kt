@@ -34,6 +34,8 @@ internal fun StreamingSettingsBlock(
     onMobileChange: (StreamQualityChoice) -> Unit,
     automix: Boolean = false,
     onAutomixChange: (Boolean) -> Unit = {},
+    queueBeforeRadio: Boolean = true,
+    onQueueBeforeRadioChange: (Boolean) -> Unit = {},
     playbackDnd: Boolean = false,
     dndAccessGranted: Boolean = true,
     onPlaybackDndChange: (Boolean) -> Unit = {},
@@ -74,6 +76,20 @@ internal fun StreamingSettingsBlock(
                     },
                 ),
         )
+        SettingsPanel(label = "Queue") {
+            SettingsSwitchRow(
+                icon = null,
+                title = "Queue before radio",
+                summary =
+                    if (queueBeforeRadio) {
+                        "Add to queue inserts songs before autoplay radio (Spotify / YouTube Music style)."
+                    } else {
+                        "Add to queue always appends to the very bottom, even after radio tracks."
+                    },
+                checked = queueBeforeRadio,
+                onCheckedChange = onQueueBeforeRadioChange,
+            )
+        }
         SettingsPanel(label = "Transitions") {
             SettingsSwitchRow(
                 icon = null,

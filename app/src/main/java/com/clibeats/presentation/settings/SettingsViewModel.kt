@@ -253,6 +253,13 @@ class SettingsViewModel
             viewModelScope.launch { appPreferences.setAutomix(on) }
         }
 
+        val queueBeforeRadio: StateFlow<Boolean> =
+            appPreferences.queueBeforeRadio.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), true)
+
+        fun setQueueBeforeRadio(beforeRadio: Boolean) {
+            viewModelScope.launch { appPreferences.setQueueBeforeRadio(beforeRadio) }
+        }
+
         val playbackDnd: StateFlow<Boolean> =
             appPreferences.playbackDnd.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 

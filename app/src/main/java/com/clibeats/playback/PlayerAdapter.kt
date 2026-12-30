@@ -372,7 +372,10 @@ class PlayerAdapter
             queueExecutor.setQueue(tracks, startIndex, source)
         }
 
-        fun addToQueue(track: Track) = queueExecutor.addToQueue(track)
+        fun addToQueue(
+            track: Track,
+            beforeRadio: Boolean = true,
+        ) = queueExecutor.addToQueue(track, beforeRadio)
 
         /** Autoplay's related songs: queued at the end and remembered as the radio. */
         fun addAutoplayTracks(tracks: List<Track>) = queueExecutor.addAutoplayTracks(tracks)

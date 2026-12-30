@@ -91,6 +91,7 @@ class AppPreferences
             val PLAYBACK_DND = booleanPreferencesKey("playback_dnd")
             val BATTERY_SAVER = booleanPreferencesKey("battery_saver")
             val AUTOPLAY_ENABLED = booleanPreferencesKey("autoplay_enabled")
+            val QUEUE_BEFORE_RADIO = booleanPreferencesKey("queue_before_radio")
             val ARTWORK_CACHE_MB = intPreferencesKey("artwork_cache_mb")
             val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
             val LOCAL_MUSIC_TREE_URI = stringPreferencesKey("local_music_tree_uri") // legacy single folder
@@ -369,6 +370,17 @@ class AppPreferences
 
         suspend fun setAutoplayEnabled(enabled: Boolean) {
             dataStore.edit { it[Keys.AUTOPLAY_ENABLED] = enabled }
+        }
+
+        /**
+         * When true (default, Spotify/YouTube Music style), Add to queue inserts ahead of autoplay
+         * radio tracks; when false, Add to queue always appends to the very bottom after radio.
+         */
+        val queueBeforeRadio: Flow<Boolean> =
+            dataStore.data.map { prefs -> prefs[Keys.QUEUE_BEFORE_RADIO] ?: true }
+
+        suspend fun setQueueBeforeRadio(beforeRadio: Boolean) {
+            dataStore.edit { it[Keys.QUEUE_BEFORE_RADIO] = beforeRadio }
         }
 
         /** SAF tree URIs of all folders scanned for local music (includes the legacy single folder). */

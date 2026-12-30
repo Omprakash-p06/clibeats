@@ -135,6 +135,7 @@ fun SettingsScreen(
     val mobileStreamQuality by viewModel.mobileStreamQuality.collectAsStateWithLifecycle()
     val wifiStreamQuality by viewModel.wifiStreamQuality.collectAsStateWithLifecycle()
     val automix by viewModel.automix.collectAsStateWithLifecycle()
+    val queueBeforeRadio by viewModel.queueBeforeRadio.collectAsStateWithLifecycle()
     val playbackDnd by viewModel.playbackDnd.collectAsStateWithLifecycle()
     val batterySaver by viewModel.batterySaver.collectAsStateWithLifecycle()
     val waveformHideControls by viewModel.waveformHideControls.collectAsStateWithLifecycle()
@@ -423,6 +424,8 @@ fun SettingsScreen(
                                 onMobileChange = viewModel::setMobileStreamQuality,
                                 automix = automix,
                                 onAutomixChange = viewModel::setAutomix,
+                                queueBeforeRadio = queueBeforeRadio,
+                                onQueueBeforeRadioChange = viewModel::setQueueBeforeRadio,
                                 playbackDnd = playbackDnd,
                                 dndAccessGranted = dndAccessGranted,
                                 onPlaybackDndChange = { enable ->
