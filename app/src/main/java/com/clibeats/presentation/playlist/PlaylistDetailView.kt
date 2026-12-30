@@ -173,7 +173,11 @@ fun PlaylistDetailView(
     val onSort: (SongSort) -> Unit = { sort ->
         lastSort = sort
         sortCount++
-        if (onReorder != null) onReorder(sortSongs(tracks, sort)) else viewSort = sort
+        when {
+            onReorder != null -> onReorder(sortSongs(tracks, sort))
+            sort == SongSort.DEFAULT -> viewSort = null
+            else -> viewSort = sort
+        }
     }
     LaunchedEffect(sortCount, viewSort, query) { if (sortCount > 0 || searching) fixedListState.scrollToItem(0) }
 
@@ -256,6 +260,7 @@ fun PlaylistDetailView(
                 onChangeCoverClick = onChangeCoverClick,
                 onSort = if (tracks.size > 1) onSort else null,
                 currentSort = lastSort,
+                showDefaultSort = onReorder == null,
                 rowView = rowView,
                 onCycleView =
                     if (tracks.isNotEmpty()) {
@@ -466,6 +471,7 @@ private fun DetailHeader(
     onChangeCoverClick: (() -> Unit)?,
     onSort: ((SongSort) -> Unit)?,
     currentSort: SongSort? = null,
+    showDefaultSort: Boolean = true,
     rowView: SongRowView = SongRowView.DETAILS,
     onCycleView: (() -> Unit)? = null,
 ) {
@@ -529,7 +535,7 @@ private fun DetailHeader(
                 )
             }
         }
-        onSort?.let { SortButton(current = currentSort, onSort = it) }
+        onSort?.let { SortButton(current = currentSort, showDefaultOption = showDefaultSort, onSort = it) }
         if (onChangeCoverClick != null) {
             IconButton(onClick = onChangeCoverClick) {
                 Icon(

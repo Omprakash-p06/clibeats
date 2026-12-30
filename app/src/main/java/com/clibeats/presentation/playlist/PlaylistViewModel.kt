@@ -139,6 +139,7 @@ class PlaylistViewModel
                     monitor = networkMonitor,
                     item = item,
                     forceRefresh = forceRefresh,
+                    syncAfterCached = true,
                 ) {
                     // No background multi-track stream warming.
                 }

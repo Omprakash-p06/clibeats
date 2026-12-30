@@ -87,11 +87,11 @@ class LibraryViewModel
                 .map { name -> GroupSort.entries.firstOrNull { it.name == name } ?: default }
                 .stateIn(viewModelScope, SharingStarted.Eagerly, default)
 
-        /** How Tracks (and folder tracks) are ordered: A–Z by default, then Recent. */
+        /** How Tracks (and folder tracks) are ordered: Recent by default, then A–Z, Artist, Most Played. */
         val trackSort: StateFlow<TrackSort> =
             (appPreferences?.libraryTrackSort ?: flowOf(null))
-                .map { name -> TrackSort.entries.firstOrNull { it.name == name } ?: TrackSort.A_TO_Z }
-                .stateIn(viewModelScope, SharingStarted.Eagerly, TrackSort.A_TO_Z)
+                .map { name -> TrackSort.entries.firstOrNull { it.name == name } ?: TrackSort.RECENT }
+                .stateIn(viewModelScope, SharingStarted.Eagerly, TrackSort.RECENT)
 
         /** How Artists are ordered (recently played first unless changed; remembered). */
         val artistSort: StateFlow<GroupSort> = sortFlow(appPreferences?.libraryArtistSort)

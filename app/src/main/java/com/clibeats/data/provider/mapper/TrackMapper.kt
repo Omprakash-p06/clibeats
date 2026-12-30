@@ -274,8 +274,32 @@ fun VideoDetails.toTrack(): Track? {
     )
 }
 
-/** Songs of a playlist page (e.g. a chart), in order; items without a video id are skipped. */
-fun BrowseResponse.playlistTracks(): List<Track> = contents?.playlistTracks().orEmpty()
+/**
+ * Songs of a playlist or album page, in order; items without a video id are skipped.
+ * When a `musicPlaylistShelfRenderer` is present, extracts ONLY that playlist shelf so trailing
+ * "Suggestions" / "Related" shelves on personal playlists are never mixed into the track list.
+ */
+fun BrowseResponse.playlistTracks(): List<Track> {
+    val root = contents ?: return emptyList()
+    val playlistShelf = findAll(root, "musicPlaylistShelfRenderer").firstOrNull()
+    return (playlistShelf ?: root).playlistTracks()
+}
+
+/** Continuation token scoped to the playlist shelf on page 1, or anywhere in a continuation response. */
+fun BrowseResponse.playlistContinuation(): String? {
+    val playlistShelf = contents?.let { findAll(it, "musicPlaylistShelfRenderer").firstOrNull() }
+    return playlistShelf?.feedContinuation()
+        ?: onResponseReceivedActions?.feedContinuation()
+        ?: continuationContents?.feedContinuation()
+        ?: contents?.feedContinuation()
+}
+
+/** Songs returned by a playlist continuation response (both `onResponseReceivedActions` and `continuationContents`). */
+fun BrowseResponse.continuationTracks(): List<Track> {
+    val fromActions = onResponseReceivedActions?.playlistTracks().orEmpty()
+    val fromContinuation = continuationContents?.playlistTracks().orEmpty()
+    return (fromActions + fromContinuation).distinctBy { it.id }
+}
 
 /** Songs from any playlist page or continuation [JsonElement], in order. */
 fun JsonElement.playlistTracks(): List<Track> =

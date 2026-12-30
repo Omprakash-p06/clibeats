@@ -45,9 +45,14 @@ fun JsonElement.genreButtons(): Map<String, Pair<String, String>> =
         name to (id to params)
     }.toMap()
 
-/** Token for the next part of a feed, or null when there's no more. */
+/** Token for the next part of a feed or playlist, supporting both legacy and modern continuation renderers. */
 fun JsonElement.feedContinuation(): String? =
-    findAll(this, "nextContinuationData").firstNotNullOfOrNull { it.nav("continuation")?.safeString() }
+    findAll(this, "nextContinuationData")
+        .firstNotNullOfOrNull { it.nav("continuation")?.safeString() }
+        ?: findAll(this, "continuationItemRenderer").firstNotNullOfOrNull { item ->
+            item.nav("continuationEndpoint", "continuationCommand", "token")?.safeString()
+                ?: item.nav("continuationEndpoint", "getTranscriptEndpoint", "params")?.safeString()
+        }
 
 /**
  * Signed-in YouTube Music library playlists (`FEmusic_liked_playlists`): returns Liked Music (`VLLM`)

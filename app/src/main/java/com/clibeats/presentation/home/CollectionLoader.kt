@@ -24,6 +24,7 @@ internal fun MutableStateFlow<OpenedCollection?>.loadCollection(
     monitor: NetworkMonitor?,
     item: HomeItem.Collection,
     forceRefresh: Boolean = false,
+    syncAfterCached: Boolean = false,
     warm: suspend (List<Track>) -> Unit,
 ): Job {
     val chart = item.browseId.startsWith(HomeFeedRepository.SPOTIFY_PREFIX)
@@ -47,6 +48,20 @@ internal fun MutableStateFlow<OpenedCollection?>.loadCollection(
                 } else {
                     value = OpenedCollection(item, tracks = page.second, title = page.first.ifBlank { item.title })
                     launch { warm(page.second) }
+                    if (syncAfterCached && !forceRefresh) {
+                        launch {
+                            val fresh = runCatching { repo.collection(item.browseId, forceRefresh = true) }.getOrNull()
+                            currentCoroutineContext().ensureActive()
+                            if (fresh != null && fresh.second.isNotEmpty() && value?.item == item) {
+                                value =
+                                    OpenedCollection(
+                                        item,
+                                        tracks = fresh.second,
+                                        title = fresh.first.ifBlank { item.title },
+                                    )
+                            }
+                        }
+                    }
                     true
                 }
             }

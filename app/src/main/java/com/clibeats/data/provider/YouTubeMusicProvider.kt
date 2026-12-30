@@ -27,11 +27,12 @@ import com.clibeats.data.provider.mapper.AlbumHit
 import com.clibeats.data.provider.mapper.accountProfile
 import com.clibeats.data.provider.mapper.artistSongsPlaylistId
 import com.clibeats.data.provider.mapper.chartPlaylistBrowseId
-import com.clibeats.data.provider.mapper.feedContinuation
+import com.clibeats.data.provider.mapper.continuationTracks
 import com.clibeats.data.provider.mapper.libraryPlaylists
 import com.clibeats.data.provider.mapper.pageArtist
 import com.clibeats.data.provider.mapper.pageCover
 import com.clibeats.data.provider.mapper.pageTitle
+import com.clibeats.data.provider.mapper.playlistContinuation
 import com.clibeats.data.provider.mapper.playlistTracks
 import com.clibeats.data.provider.mapper.radioContinuation
 import com.clibeats.data.provider.mapper.toAlbumHits
@@ -228,8 +229,9 @@ class YouTubeMusicProvider
             }.getOrNull()
 
         /**
-         * A playlist ("VL...") or album ("MPREb_...") page: its name and songs (following continuations up
-         * to [MAX_PLAYLIST_CONTINUATIONS] pages so larger user playlists sync completely).
+         * A playlist ("VL...") or album ("MPREb_...") page: its name and songs (following all continuation
+         * pages up to [MAX_PLAYLIST_CONTINUATIONS] via both modern `continuationCommand` /
+         * `onResponseReceivedActions` and legacy `nextContinuationData` / `continuationContents`).
          * Null when YouTube Music can't be reached.
          */
         suspend fun page(browseId: String): Pair<String, List<Track>>? =
@@ -241,17 +243,17 @@ class YouTubeMusicProvider
                 val visitor = response.responseContext?.visitorData
                 val collected = LinkedHashMap<String, Track>()
                 response.playlistTracks().forEach { collected.putIfAbsent(it.id, it) }
-                var token = response.contents?.feedContinuation()
+                var token = response.playlistContinuation()
+                val seenTokens = HashSet<String>()
                 repeat(MAX_PLAYLIST_CONTINUATIONS) {
-                    val current = token ?: return@repeat
-                    val next = runCatchingCancellable { browseContinuation(current, visitor) }.getOrNull()
-                    val cont = next?.continuationContents
-                    if (cont == null) {
+                    val current = token?.takeIf { seenTokens.add(it) } ?: return@repeat
+                    val next = fetchPlaylistContinuation(current, visitor)
+                    if (next == null) {
                         token = null
                         return@repeat
                     }
-                    cont.playlistTracks().forEach { collected.putIfAbsent(it.id, it) }
-                    token = cont.feedContinuation()
+                    next.continuationTracks().forEach { collected.putIfAbsent(it.id, it) }
+                    token = next.playlistContinuation()
                 }
                 title to
                     collected.values.map {
@@ -262,6 +264,28 @@ class YouTubeMusicProvider
                         )
                     }
             }.getOrNull()
+
+        private suspend fun fetchPlaylistContinuation(
+            token: String,
+            visitor: String?,
+        ): BrowseResponse? {
+            val bodyResponse =
+                runCatchingCancellable {
+                    browse(BrowseRequest.continuation(visitor, token))
+                }.getOrNull()
+            if (bodyResponse != null && bodyResponse.continuationTracks().isNotEmpty()) {
+                return bodyResponse
+            }
+            val queryResponse =
+                runCatchingCancellable {
+                    browseContinuation(token, visitor)
+                }.getOrNull()
+            return if (queryResponse != null && queryResponse.continuationTracks().isNotEmpty()) {
+                queryResponse
+            } else {
+                bodyResponse ?: queryResponse
+            }
+        }
 
         private suspend fun search(
             query: String,
@@ -429,13 +453,23 @@ class YouTubeMusicProvider
                 val visitor = first.responseContext?.visitorData
                 val out = LinkedHashMap<String, HomeItem.Collection>()
                 first.contents?.libraryPlaylists().orEmpty().forEach { out.putIfAbsent(it.browseId, it) }
-                var token = first.contents?.feedContinuation()
+                var token = first.playlistContinuation()
+                val seenTokens = HashSet<String>()
                 repeat(MAX_LIBRARY_PLAYLIST_PAGES) {
-                    val current = token ?: return@runCatchingCancellable out.values.toList()
-                    val next = runCatchingCancellable { browseContinuation(current, visitor) }.getOrNull()
-                    val cont = next?.continuationContents ?: return@runCatchingCancellable out.values.toList()
-                    cont.libraryPlaylists().forEach { out.putIfAbsent(it.browseId, it) }
-                    token = cont.feedContinuation()
+                    val current = token?.takeIf { seenTokens.add(it) } ?: return@runCatchingCancellable out.values.toList()
+                    val next =
+                        runCatchingCancellable { browse(BrowseRequest.continuation(visitor, current)) }.getOrNull()
+                            ?: runCatchingCancellable { browseContinuation(current, visitor) }.getOrNull()
+                            ?: return@runCatchingCancellable out.values.toList()
+                    next.onResponseReceivedActions
+                        ?.libraryPlaylists()
+                        .orEmpty()
+                        .forEach { out.putIfAbsent(it.browseId, it) }
+                    next.continuationContents
+                        ?.libraryPlaylists()
+                        .orEmpty()
+                        .forEach { out.putIfAbsent(it.browseId, it) }
+                    token = next.playlistContinuation()
                 }
                 out.values.toList()
             }.getOrNull()
@@ -1352,7 +1386,7 @@ private const val SEARCH_CACHE_MAX_ENTRIES = 32
 private const val SEARCH_RATE_LIMIT_COOLDOWN_MS = 90_000L
 private const val LIKED_PLAYLISTS_BROWSE_ID = "FEmusic_liked_playlists"
 private const val MAX_LIBRARY_PLAYLIST_PAGES = 2
-private const val MAX_PLAYLIST_CONTINUATIONS = 5
+private const val MAX_PLAYLIST_CONTINUATIONS = 15
 private const val TOP_MATCH_CHECK_COUNT = 5
 private const val PREMIUM_AUDIO_THRESHOLD_BPS = 192_000
 private const val NON_PREMIUM_PROBE_LIMIT = 2
