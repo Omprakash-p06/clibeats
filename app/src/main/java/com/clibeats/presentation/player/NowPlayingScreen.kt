@@ -674,7 +674,6 @@ fun NowPlayingScreen(
                                 infoHeightPx = infoPlaceable.height,
                                 artworkLimitPx = layout.artworkLimit.roundToPx(),
                                 minInfoGapPx = layout.afterArtworkGap.roundToPx(),
-                                maxInfoGapPx = layout.maxInfoGap.roundToPx(),
                                 lyricsProgress = lyricsT,
                                 lyricsTopGapPx = 8.dp.roundToPx(),
                                 lyricsBottomGapPx = 6.dp.roundToPx(),

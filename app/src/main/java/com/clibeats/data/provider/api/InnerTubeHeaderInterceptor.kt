@@ -45,13 +45,22 @@ class InnerTubeHeaderInterceptor
         ) {
             val auth = if (forceAnonymous) null else authStore?.currentSession()
             val clientVersion =
-                auth?.clientVersion
-                    ?: sessionManager?.currentClientVersion()
-                    ?: InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION
+                if (forceAnonymous) {
+                    sessionManager?.anonymousClientVersion ?: InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION
+                } else {
+                    auth?.clientVersion
+                        ?: sessionManager?.currentClientVersion()
+                        ?: InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION
+                }
             builder.header("User-Agent", InnerTubeSessionManager.WEB_REMIX_USER_AGENT)
             builder.headerIfAbsent(original, "X-YouTube-Client-Name", InnerTubeSessionManager.WEB_REMIX_CLIENT_ID)
             builder.headerIfAbsent(original, "X-YouTube-Client-Version", clientVersion)
-            val visitor = auth?.visitorData ?: sessionManager?.currentVisitorData()
+            val visitor =
+                if (forceAnonymous) {
+                    sessionManager?.currentVisitorData(includeAuth = false)
+                } else {
+                    auth?.visitorData ?: sessionManager?.currentVisitorData()
+                }
             visitor?.let { builder.headerIfAbsent(original, "X-Goog-Visitor-Id", it) }
             builder.headerIfAbsent(original, "X-Origin", InnerTubeSessionManager.MUSIC_ORIGIN)
             builder.headerIfAbsent(original, "Origin", InnerTubeSessionManager.MUSIC_ORIGIN)

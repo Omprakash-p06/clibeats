@@ -51,7 +51,7 @@ class NowPlayingLayoutTest {
     }
 
     @Test
-    fun `title artist and quality pill sit at exact midpoint between cover and waveform on all devices`() {
+    fun `cover and info block have equal vertical spacing between header, cover, info, and waveform`() {
         val devices =
             listOf(
                 Triple(320, 640, 1f),
@@ -84,15 +84,17 @@ class NowPlayingLayoutTest {
                         infoHeightPx = infoH,
                         artworkLimitPx = layout.artworkLimit.value.toInt(),
                         minInfoGapPx = layout.afterArtworkGap.value.toInt(),
-                        maxInfoGapPx = layout.maxInfoGap.value.toInt(),
                         lyricsProgress = 0f,
                         lyricsTopGapPx = 8,
                         lyricsBottomGapPx = 6,
                     )
+                val gapAboveArt = p.artTopPx
                 val artBottom = p.artTopPx + p.artSidePx
                 val gapAboveInfo = p.infoTopPx - artBottom
                 val gapBelowInfo = middleHeight - (p.infoTopPx + infoH)
+                assertThat(gapAboveArt).isAtLeast(layout.afterArtworkGap.value.toInt())
                 assertThat(gapAboveInfo).isAtLeast(layout.afterArtworkGap.value.toInt())
+                assertThat(kotlin.math.abs(gapAboveArt - gapAboveInfo)).isAtMost(1)
                 assertThat(kotlin.math.abs(gapAboveInfo - gapBelowInfo)).isAtMost(1)
             }
         }

@@ -465,25 +465,26 @@ class YouTubeMusicProvider
                         ?: return@run api.search(
                             buildRequest(null, InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION),
                         )
-                val session = manager.searchSession()
+                // Always run public catalog search anonymously (like v2.11.x) so Google sign-in
+                // cookies, account restrictions, or mobile WebView visitorData never skew or drop
+                // official YouTube Music song results.
+                val session = manager.searchSession(anonymousOnly = true)
+                val cver = manager.anonymousClientVersion
                 try {
-                    api.search(
-                        buildRequest(session.visitor, manager.currentClientVersion()),
+                    api.searchAnonymous(
+                        buildRequest(session.visitor, cver),
                     ).also {
                         manager.accept(session, it.responseContext?.visitorData)
                     }
                 } catch (http: HttpException) {
                     val code = http.code()
                     if (!isAuthOrRejectCode(code)) throw http
-                    // If signed-in search was rejected (e.g. expired cookie or account scope), retry
-                    // cleanly as anonymous WEB_REMIX so YouTube Music's official Songs search still works.
-                    tryAnonymousSearch(traceId, code, buildRequest)?.let { return@run it }
-                    val fresh = manager.searchSession(rejected = session)
+                    val fresh = manager.searchSession(rejected = session, anonymousOnly = true)
                     val detail = "visitor=${fresh.visitor != null} generation=${fresh.generation}"
                     DiagnosticLogger.logRecovery("SEARCH_HTTP_$code", "trace=$traceId $detail")
                     try {
-                        api.search(
-                            buildRequest(fresh.visitor, manager.currentClientVersion()),
+                        api.searchAnonymous(
+                            buildRequest(fresh.visitor, manager.anonymousClientVersion),
                         ).also {
                             manager.accept(fresh, it.responseContext?.visitorData)
                         }
@@ -493,22 +494,6 @@ class YouTubeMusicProvider
                     }
                 }
             }
-
-        private suspend fun tryAnonymousSearch(
-            traceId: String,
-            httpCode: Int,
-            buildRequest: (visitorData: String?, clientVersion: String) -> SearchRequest,
-        ): SearchResponse? {
-            if (!isSignedIn) return null
-            val anon =
-                runCatchingCancellable {
-                    api.searchAnonymous(
-                        buildRequest(null, InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION),
-                    )
-                }.getOrNull()
-            if (anon != null) DiagnosticLogger.logRecovery("SEARCH_ANON_RETRY", "trace=$traceId http=$httpCode")
-            return anon
-        }
 
         private fun isAuthOrRejectCode(code: Int): Boolean {
             return code == HTTP_FORBIDDEN || code == HTTP_BAD_REQUEST || code == HTTP_UNAUTHORIZED

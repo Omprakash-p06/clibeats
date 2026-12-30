@@ -20,7 +20,6 @@ internal data class NowPlayingLayout(
     val headerSourceHeight: Dp,
     val afterHeaderGap: Dp,
     val afterArtworkGap: Dp,
-    val maxInfoGap: Dp,
     val qualityPillTopGap: Dp,
     val afterInfoGap: Dp,
     val waveformFullHeight: Dp,
@@ -54,22 +53,21 @@ internal fun computeNowPlayingMiddlePlacement(
     infoHeightPx: Int,
     artworkLimitPx: Int,
     minInfoGapPx: Int,
-    maxInfoGapPx: Int,
     lyricsProgress: Float,
     lyricsTopGapPx: Int,
     lyricsBottomGapPx: Int,
 ): NowPlayingMiddlePlacement {
     val t = lyricsProgress.coerceIn(0f, 1f)
     val clampedInfoH = infoHeightPx.coerceAtLeast(0)
+    // Reserve 3 equal gaps: Header -> Artwork, Artwork -> Info, Info -> Waveform.
     val artSide =
         minOf(
             containerWidthPx.coerceAtLeast(0),
             artworkLimitPx.coerceAtLeast(0),
-            (containerHeightPx - clampedInfoH - minInfoGapPx * 2).coerceAtLeast(0),
+            (containerHeightPx - clampedInfoH - minInfoGapPx * 3).coerceAtLeast(0),
         )
-    val spareAfterArtAndInfo = (containerHeightPx - artSide - clampedInfoH).coerceAtLeast(0)
-    val excessAboveMaxGap = (spareAfterArtAndInfo - maxInfoGapPx * 2).coerceAtLeast(0)
-    val artTop = excessAboveMaxGap / 2
+    val totalGapSpace = (containerHeightPx - artSide - clampedInfoH).coerceAtLeast(0)
+    val artTop = totalGapSpace / 3
     val artBottom = artTop + artSide
     val betweenArtAndWaveform = (containerHeightPx - artBottom).coerceAtLeast(clampedInfoH)
     val normalInfoTop = artBottom + (betweenArtAndWaveform - clampedInfoH) / 2
@@ -109,7 +107,6 @@ internal fun nowPlayingLayout(
         headerSourceHeight = lerp(64.dp, 50.dp, compact),
         afterHeaderGap = lerp(4.dp, 2.dp, compact),
         afterArtworkGap = lerp(12.dp, 8.dp, compact),
-        maxInfoGap = 36.dp,
         qualityPillTopGap = lerp(8.dp, 4.dp, compact),
         afterInfoGap = lerp(12.dp, 8.dp, compact),
         waveformFullHeight = (availableHeight * 0.20f).coerceIn(116.dp, 192.dp),

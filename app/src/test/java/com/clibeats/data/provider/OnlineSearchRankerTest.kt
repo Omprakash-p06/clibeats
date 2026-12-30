@@ -15,7 +15,6 @@ import com.clibeats.domain.provider.ProviderResult
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
@@ -96,20 +95,21 @@ class OnlineSearchRankerTest {
         }
 
     @Test
-    fun `signed-in search retries anonymously on HTTP 400 so official YouTube Music results still load`() =
+    fun `signed-in online search always runs anonymously so Google cookies never skew results`() =
         runTest {
             val api = mock<InnerTubeApi>()
             val authStore =
                 YouTubeAuthStore().apply {
-                    save(YouTubeAccountSession(cookie = "SAPISID=test_sapisid_value"))
+                    save(
+                        YouTubeAccountSession(
+                            cookie = "SAPISID=test_sapisid_value",
+                            visitorData = "AUTH_VISITOR_SHOULD_NOT_BE_USED",
+                            clientVersion = "1.20250101.00.00",
+                        ),
+                    )
                 }
             val sessionManager = InnerTubeSessionManager(authStore)
-            val http400 =
-                retrofit2.HttpException(
-                    retrofit2.Response.error<SearchResponse>(400, "Bad Request".toResponseBody(null)),
-                )
             val official = songsResponse(Triple("J7p4bzqLvCw", "Blinding Lights", "The Weeknd"))
-            whenever(api.search(any())).thenThrow(http400)
             whenever(api.searchAnonymous(any(), any())).thenReturn(official)
 
             val provider =
@@ -126,7 +126,17 @@ class OnlineSearchRankerTest {
             assertThat(result.data.map { it.id }).containsExactly("J7p4bzqLvCw")
             assertThat(result.data.first().artist).isEqualTo("The Weeknd")
             verify(api, times(1)).searchAnonymous(any(), any())
+            verify(api, times(0)).search(any())
         }
+
+    @Test
+    fun `SearchRequest always encodes hl and gl locale fields in serialized JSON`() {
+        val req = com.clibeats.data.provider.dto.SearchRequest.forQuery("Yajamana")
+        val encoded = json.encodeToString(com.clibeats.data.provider.dto.SearchRequest.serializer(), req)
+        assertThat(encoded).contains("\"hl\":")
+        assertThat(encoded).contains("\"gl\":")
+        assertThat(encoded).contains("\"params\":\"EgWKAQIIAWoMEA4QChADEAQQCRAF\"")
+    }
 
     @Test
     fun `toTrackList extracts Top result musicCardShelfRenderer before secondary shelves`() {

@@ -87,9 +87,17 @@ class InnerTubeSessionManager internal constructor(
 
     fun currentClientVersion(): String = authStore?.currentSession()?.clientVersion ?: liveClientVersion
 
+    /** Client version for anonymous requests (never uses signed-in WebView session state). */
+    val anonymousClientVersion: String get() = liveClientVersion
+
     @Synchronized
-    fun currentVisitorData(nowMs: Long = System.currentTimeMillis()): String? {
-        authStore?.currentSession()?.visitorData?.takeIf { it.isNotBlank() }?.let { return it }
+    fun currentVisitorData(
+        nowMs: Long = System.currentTimeMillis(),
+        includeAuth: Boolean = true,
+    ): String? {
+        if (includeAuth) {
+            authStore?.currentSession()?.visitorData?.takeIf { it.isNotBlank() }?.let { return it }
+        }
         val current = visitorDataValue
         return if (current == null || nowMs >= visitorExpiresAtMs) {
             visitorDataValue = null
@@ -120,7 +128,9 @@ class InnerTubeSessionManager internal constructor(
     }
 
     @Synchronized
-    private fun snapshot() = Session(generation, currentVisitorData())
+    private fun snapshot(anonymousOnly: Boolean = false): Session {
+        return Session(generation, currentVisitorData(includeAuth = !anonymousOnly))
+    }
 
     @Synchronized
     internal fun accept(
@@ -131,13 +141,16 @@ class InnerTubeSessionManager internal constructor(
     }
 
     /** Waiters reuse the result of an earlier refresh, even when the service issued the same ID. */
-    internal suspend fun searchSession(rejected: Session? = null): Session =
+    internal suspend fun searchSession(
+        rejected: Session? = null,
+        anonymousOnly: Boolean = false,
+    ): Session =
         refreshMutex.withLock {
-            val before = snapshot()
+            val before = snapshot(anonymousOnly)
             if (rejected != null && rejected.generation == before.generation) {
                 invalidateSessionAndConnections("search_403")
             }
-            val current = snapshot()
+            val current = snapshot(anonymousOnly)
             val client = innerTubeClient
             val ready = current.visitor != null || System.currentTimeMillis() < nextBootstrapMs
             if (ready || client == null) return@withLock current
@@ -150,7 +163,7 @@ class InnerTubeSessionManager internal constructor(
                     recordVisitorData(fresh)
                     nextBootstrapMs = System.currentTimeMillis() + BOOTSTRAP_COOLDOWN_MS
                 }
-                snapshot()
+                snapshot(anonymousOnly)
             }
         }
 
@@ -179,6 +192,7 @@ class InnerTubeSessionManager internal constructor(
             val req =
                 Request.Builder()
                     .url("$MUSIC_ORIGIN/")
+                    .header(InnerTubeHeaderInterceptor.ANONYMOUS_HEADER, "1")
                     .header("User-Agent", WEB_REMIX_USER_AGENT)
                     .header("Accept-Language", with(UserLocale) { "$hl-$gl,$hl;q=0.9,en;q=0.8" })
                     .get()

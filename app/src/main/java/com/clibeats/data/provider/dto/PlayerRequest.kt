@@ -3,6 +3,8 @@
 package com.clibeats.data.provider.dto
 
 import com.clibeats.data.provider.youtube.YouTubeClientConfig
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -95,6 +97,7 @@ data class InnerTubeContext(
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class InnerTubeClient(
     val clientName: String,
@@ -104,8 +107,8 @@ data class InnerTubeClient(
     val deviceModel: String? = null,
     val userAgent: String? = null,
     val visitorData: String? = null,
-    val hl: String = UserLocale.hl,
-    val gl: String = UserLocale.gl,
+    @EncodeDefault val hl: String = UserLocale.hl,
+    @EncodeDefault val gl: String = UserLocale.gl,
 )
 
 @Serializable

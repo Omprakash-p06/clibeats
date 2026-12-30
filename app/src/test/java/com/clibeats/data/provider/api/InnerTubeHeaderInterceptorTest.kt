@@ -75,4 +75,40 @@ class InnerTubeHeaderInterceptorTest {
         assertThat(recorded.getHeader("X-Origin")).isNull()
         assertThat(recorded.getHeader("Referer")).isNull()
     }
+
+    @Test
+    fun `anonymous header strips Google auth cookies and signed-in visitorData`() {
+        val authStore =
+            com.clibeats.data.auth.YouTubeAuthStore().apply {
+                save(
+                    com.clibeats.data.auth.YouTubeAccountSession(
+                        cookie = "SAPISID=secret_sapisid; SID=secret_sid",
+                        visitorData = "AUTH_VISITOR_ID",
+                        clientVersion = "1.20250101.00.00",
+                    ),
+                )
+            }
+        val session = InnerTubeSessionManager(authStore)
+        session.recordVisitorData("ANON_VISITOR_ID")
+        val authClient =
+            OkHttpClient.Builder()
+                .addInterceptor(InnerTubeHeaderInterceptor(session, authStore))
+                .build()
+        server.enqueue(MockResponse().setBody("{}"))
+
+        val request =
+            Request.Builder()
+                .url(server.url("/search"))
+                .header(InnerTubeHeaderInterceptor.ANONYMOUS_HEADER, "1")
+                .build()
+        authClient.newCall(request).execute().use { it.body?.string() }
+
+        val recorded = server.takeRequest()
+        assertThat(recorded.getHeader("Cookie")).isNull()
+        assertThat(recorded.getHeader("Authorization")).isNull()
+        assertThat(recorded.getHeader("X-Goog-AuthUser")).isNull()
+        assertThat(recorded.getHeader("X-Goog-Visitor-Id")).isEqualTo("ANON_VISITOR_ID")
+        assertThat(recorded.getHeader("X-YouTube-Client-Version"))
+            .isEqualTo(InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION)
+    }
 }
