@@ -46,16 +46,18 @@ internal class PlayerQueueExecutor(
         updateState()
     }
 
-    fun addToQueue(track: Track) =
-        synchronized(queueController) {
-            startPlaybackService()
-            val index = queueController.addToQueue(player.currentMediaItemIndex, track)
-            player.addMediaItem(index, toMediaItem(track))
-            if (player.playbackState == Player.STATE_IDLE || player.mediaItemCount == 1) {
-                player.prepare()
-            }
-            updateState()
+    fun addToQueue(
+        track: Track,
+        beforeRadio: Boolean = true,
+    ) = synchronized(queueController) {
+        startPlaybackService()
+        val index = queueController.addToQueue(player.currentMediaItemIndex, track, beforeRadio)
+        player.addMediaItem(index, toMediaItem(track))
+        if (player.playbackState == Player.STATE_IDLE || player.mediaItemCount == 1) {
+            player.prepare()
         }
+        updateState()
+    }
 
     fun addAutoplayTracks(tracks: List<Track>) =
         synchronized(queueController) {

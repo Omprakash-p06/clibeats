@@ -80,13 +80,19 @@ class MediaCaches
         fun rememberBitrate(
             cacheKey: String,
             kbps: Int?,
-        ) {
+            itag: Long?,
+        ): Boolean =
             runCatching {
+                val previous = songCache.getContentMetadata(cacheKey).get(KEY_ITAG, -1L)
+                if (incompatibleAudio(previous, itag) && songCache.getCachedSpans(cacheKey).isNotEmpty()) {
+                    return@runCatching false
+                }
                 val mutations = ContentMetadataMutations()
+                if (itag != null) mutations.set(KEY_ITAG, itag)
                 if (kbps != null) mutations.set(KEY_KBPS, kbps.toLong()) else mutations.remove(KEY_KBPS)
                 songCache.applyContentMetadataMutations(cacheKey, mutations)
-            }
-        }
+                true
+            }.getOrDefault(true)
 
         /**
          * Bitrate for a cached song: the stored value, else estimated from the cached file's length
@@ -156,6 +162,7 @@ class MediaCaches
         companion object {
             const val BYTES_IN_MB = 1_048_576L
             private const val DEFAULT_SONG_CACHE_MB = 1024L
+            private const val KEY_ITAG = "clibeats_audio_itag"
             private const val KEY_KBPS = "clibeats_avg_kbps"
             private const val BITS_PER_BYTE = 8
             private const val TRIM_SETTLE_MS = 500L
@@ -226,3 +233,8 @@ internal class AdjustableLruEvictor(
         }
     }
 }
+
+internal fun incompatibleAudio(
+    previous: Long,
+    next: Long?,
+): Boolean = previous > 0L && next != null && next > 0L && previous != next

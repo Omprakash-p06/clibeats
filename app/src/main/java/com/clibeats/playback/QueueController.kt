@@ -1,6 +1,7 @@
 package com.clibeats.playback
 
 import com.clibeats.domain.model.Track
+import com.clibeats.domain.provider.ProviderId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,7 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * user-queued tracks strictly ahead of upcoming radio suggestions, shuffle round-tripping,
  * and restoring radio boundaries after process restart — can be tested deterministically.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 class QueueController {
     private val lock = Any()
     private val trackList = mutableListOf<Track>()
@@ -108,22 +109,29 @@ class QueueController {
         }
 
     /**
-     * Inserts [track] after any already-queued user tracks and strictly before remaining
-     * autoplay suggestions (or mixes into that user-queued range when shuffle is active).
+     * Inserts [track] into the queue.
+     * - When [beforeRadio] is true (default): inserts after any already-queued user tracks and
+     *   strictly before remaining autoplay suggestions.
+     * - When [beforeRadio] is false: appends to the very end of the queue (after radio tracks).
      */
     fun addToQueue(
         currentIndex: Int,
         track: Track,
+        beforeRadio: Boolean = true,
     ): Int =
         synchronized(lock) {
             trackSources[track.id] = QUEUED_SOURCE
-            if (autoplayIds.remove(track.id)) publishRadioLocked()
+            if (removeFromRadioLocked(track)) publishRadioLocked()
             val first = if (trackList.isEmpty()) 0 else (currentIndex + 1).coerceIn(0, trackList.size)
-            val radioStart =
-                (first until trackList.size).firstOrNull { trackList[it].id in autoplayIds }
-                    ?: trackList.size
-            val shuffleIn = shuffleEnabled && first in 1..radioStart
-            val index = if (shuffleIn) (first..radioStart).random() else radioStart
+            val targetEnd =
+                if (beforeRadio) {
+                    (first until trackList.size).firstOrNull { trackList[it].id in autoplayIds }
+                        ?: trackList.size
+                } else {
+                    trackList.size
+                }
+            val shuffleIn = shuffleEnabled && first in 1..targetEnd
+            val index = if (shuffleIn) (first..targetEnd).random() else targetEnd
             trackList.add(index, track)
             publishQueueLocked()
             index
@@ -346,6 +354,13 @@ class QueueController {
         autoplayIds.clear()
         publishRadioLocked()
         queueGeneration++
+    }
+
+    private fun removeFromRadioLocked(track: Track): Boolean {
+        val raw = ProviderId.rawSourceId(track.providerId, track.id)
+        return autoplayIds.removeAll { id ->
+            id == track.id || ProviderId.rawSourceId(track.providerId, id) == raw
+        }
     }
 
     data class ShufflePlan(

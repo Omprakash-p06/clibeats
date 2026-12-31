@@ -14,6 +14,6 @@ data class SettingsUiState(
     val accentColor: Accent = Accent.DEFAULT,
     val widgetStyle: WidgetStyle = WidgetStyle.LIQUID_GLASS,
     val widgetOpacityPercent: Int? = null,
-    val animatedCovers: Boolean = true,
-    val animatedBackground: Boolean = true,
+    val animatedCovers: Boolean = false,
+    val animatedBackground: Boolean = false,
 )

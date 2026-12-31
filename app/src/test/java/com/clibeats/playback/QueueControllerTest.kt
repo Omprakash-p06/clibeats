@@ -38,6 +38,36 @@ class QueueControllerTest {
     }
 
     @Test
+    fun `addToQueue inserts ahead of prefixed youtube_music radio tracks`() {
+        val controller = QueueController()
+        controller.replaceQueue(listOf(track("home1")), startIndex = 0, source = "Home")
+        controller.addAutoplayTracks(listOf(track("youtube_music:r1"), track("youtube_music:r2")))
+
+        val insert = controller.addToQueue(currentIndex = 0, track("playlist_song"))
+
+        assertThat(insert).isEqualTo(1)
+        assertThat(controller.snapshot().map { it.id })
+            .containsExactly("home1", "playlist_song", "youtube_music:r1", "youtube_music:r2")
+            .inOrder()
+    }
+
+    @Test
+    fun `addToQueue with beforeRadio false appends after all radio tracks`() {
+        val controller = QueueController()
+        controller.replaceQueue(listOf(track("home1")), startIndex = 0, source = "Home")
+        controller.addAutoplayTracks(listOf(track("youtube_music:r1"), track("youtube_music:r2")))
+
+        val insert1 = controller.addToQueue(currentIndex = 0, track("q1"), beforeRadio = false)
+        val insert2 = controller.addToQueue(currentIndex = 0, track("q2"), beforeRadio = false)
+
+        assertThat(insert1).isEqualTo(3)
+        assertThat(insert2).isEqualTo(4)
+        assertThat(controller.snapshot().map { it.id })
+            .containsExactly("home1", "youtube_music:r1", "youtube_music:r2", "q1", "q2")
+            .inOrder()
+    }
+
+    @Test
     fun `restoreQueue with persisted radioIds preserves autoplay barrier`() {
         val controller = QueueController()
         controller.restoreQueue(

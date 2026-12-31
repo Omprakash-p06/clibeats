@@ -19,18 +19,21 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +83,11 @@ fun PlaylistScreen(
     val trackActions: TrackActionsViewModel = hiltViewModel()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val viewMode by viewModel.viewMode.collectAsStateWithLifecycle()
+    val isYouTubeSignedIn by viewModel.isYouTubeSignedIn.collectAsStateWithLifecycle()
+    val youTubePlaylists by viewModel.youTubePlaylists.collectAsStateWithLifecycle()
+    val youTubePlaylistsLoading by viewModel.youTubePlaylistsLoading.collectAsStateWithLifecycle()
+    val youTubePlaylistsError by viewModel.youTubePlaylistsError.collectAsStateWithLifecycle()
+    val openedYouTube by viewModel.openedYouTube.collectAsStateWithLifecycle()
     // Here, not in the list: opening a playlist removes the list, and coming back should land where you were.
     val browserGridState = rememberLazyGridState()
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -116,6 +124,7 @@ fun PlaylistScreen(
     LaunchedEffect(showGridRequested) {
         if (showGridRequested) {
             viewModel.selectPlaylist(null)
+            viewModel.closeYouTubePlaylist()
             onShowGridHandled()
         }
     }
@@ -124,6 +133,26 @@ fun PlaylistScreen(
             showCreateDialog = true
             onCreateDialogHandled()
         }
+    }
+
+    // An opened YouTube Music playlist renders over the browser; Back returns to the exact scroll spot.
+    openedYouTube?.let { ytCollection ->
+        com.clibeats.presentation.home.OpenedCollectionView(
+            opened = ytCollection,
+            onBack = viewModel::closeYouTubePlaylist,
+            onPlay = viewModel::playPlaylist,
+            onRetry = { viewModel.openYouTubePlaylist(ytCollection.item, forceRefresh = true) },
+            onSave = viewModel::saveYouTubePlaylistLocally,
+            trackActions = trackActions,
+            playingTrackId = playingId,
+            downloadedIds = downloadedIds,
+            onSongMenu = { addToPlaylistTrack = it },
+            onRefresh = { viewModel.openYouTubePlaylist(ytCollection.item, forceRefresh = true) },
+        )
+        addToPlaylistTrack?.let { track ->
+            SongActionsSheet(track = track, onDismiss = { addToPlaylistTrack = null })
+        }
+        return
     }
 
     Column(
@@ -295,6 +324,12 @@ fun PlaylistScreen(
                             onPlayPinned = { viewModel.playNow(null, pinned = it) },
                             gridState = browserGridState,
                             onPlaylistOrderChange = viewModel::setPlaylistOrder,
+                            isYouTubeSignedIn = isYouTubeSignedIn,
+                            youTubePlaylists = youTubePlaylists,
+                            youTubePlaylistsLoading = youTubePlaylistsLoading,
+                            youTubePlaylistsError = youTubePlaylistsError,
+                            onYouTubePlaylistClick = { viewModel.openYouTubePlaylist(it) },
+                            onRefreshYouTubePlaylists = { viewModel.refreshYouTubePlaylists(userInitiated = true) },
                         )
                 }
             }
@@ -509,20 +544,25 @@ private fun ChangeCoverDialog(
 
 private enum class ClearTarget { FAVORITES, MOST_PLAYED }
 
-/** Orders offered by the sort button in a playlist. */
+/** Orders offered by the sort dropdown inside playlists (app, pinned, local M3U, and YouTube Music). */
 internal enum class SongSort(
     val label: String,
     val shortLabel: String,
 ) {
+    DEFAULT("Playlist order", "DEFAULT"),
+    RECENT("Recently added", "RECENT"),
     TITLE_ASC("Title A → Z", "TITLE A→Z"),
     TITLE_DESC("Title Z → A", "TITLE Z→A"),
     ARTIST_ASC("Artist A → Z", "ARTIST A→Z"),
     ARTIST_DESC("Artist Z → A", "ARTIST Z→A"),
+    ALBUM_ASC("Album A → Z", "ALBUM A→Z"),
+    DURATION_SHORT("Shortest first", "SHORTEST"),
+    DURATION_LONG("Longest first", "LONGEST"),
 }
 
 /**
  * [tracks] in [sort] order. Letters compare the way people expect (case and accents don't split the list),
- * and songs by the same artist stay in title order.
+ * and songs by the same artist/album stay in title order.
  */
 internal fun sortSongs(
     tracks: List<Track>,
@@ -531,56 +571,88 @@ internal fun sortSongs(
     val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
     val byTitle = Comparator<Track> { a, b -> collator.compare(a.title, b.title) }
     val byArtist = Comparator<Track> { a, b -> collator.compare(a.artist, b.artist) }.then(byTitle)
+    val byAlbum = Comparator<Track> { a, b -> collator.compare(a.album, b.album) }.then(byTitle)
     return when (sort) {
+        SongSort.DEFAULT -> tracks
+        SongSort.RECENT ->
+            if (tracks.any { it.addedAt > 0L }) {
+                tracks.sortedWith(compareByDescending<Track> { it.addedAt }.then(byTitle))
+            } else {
+                tracks.reversed()
+            }
         SongSort.TITLE_ASC -> tracks.sortedWith(byTitle)
         SongSort.TITLE_DESC -> tracks.sortedWith(byTitle.reversed())
         SongSort.ARTIST_ASC -> tracks.sortedWith(byArtist)
         SongSort.ARTIST_DESC -> tracks.sortedWith(byArtist.reversed())
+        SongSort.ALBUM_ASC -> tracks.sortedWith(byAlbum)
+        SongSort.DURATION_SHORT ->
+            tracks.sortedWith(
+                compareBy<Track> { if (it.durationMs > 0L) it.durationMs else Long.MAX_VALUE }.then(byTitle),
+            )
+        SongSort.DURATION_LONG ->
+            tracks.sortedWith(compareByDescending<Track> { it.durationMs }.then(byTitle))
     }
 }
 
 @Composable
 internal fun SortButton(
     current: SongSort?,
+    showDefaultOption: Boolean = true,
     onSort: (SongSort) -> Unit,
 ) {
-    // One tap sorts; each further tap goes to the next order (Title A→Z, Z→A, Artist A→Z, Z→A, …). The order
-    // just applied shows in a small pop-up for a moment.
-    val next = SongSort.entries[((current?.ordinal ?: -1) + 1) % SongSort.entries.size]
-    var shown by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(shown) {
-        if (shown != null) {
-            kotlinx.coroutines.delay(SORT_HINT_MS)
-            shown = null
-        }
-    }
+    val accent = LocalAccentColor.current
+    var expanded by remember { mutableStateOf(false) }
+    val options = if (showDefaultOption) SongSort.entries else SongSort.entries.filterNot { it == SongSort.DEFAULT }
+    val active = current ?: if (showDefaultOption) SongSort.DEFAULT else null
     Box {
-        IconButton(
-            onClick = {
-                onSort(next)
-                shown = next.label
-            },
-        ) {
+        IconButton(onClick = { expanded = true }) {
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.Sort,
-                contentDescription = "Sort songs, next: ${next.label}",
-                tint = CliBeatsAccent,
+                contentDescription = "Sort songs",
+                tint = accent,
             )
         }
-        shown?.let { label ->
-            androidx.compose.ui.window.Popup(
-                alignment = Alignment.TopCenter,
-                offset = androidx.compose.ui.unit.IntOffset(0, SORT_HINT_OFFSET_PX),
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = CliBeatsTextPrimary,
-                    modifier =
-                        Modifier
-                            .background(CliBeatsSurface, RoundedCornerShape(6.dp))
-                            .border(1.dp, CliBeatsAccent, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier =
+                Modifier
+                    .background(CliBeatsSurface)
+                    .border(1.dp, accent.copy(alpha = 0.45f)),
+        ) {
+            Text(
+                text = "> sort --songs",
+                style = MaterialTheme.typography.labelSmall,
+                color = CliBeatsTextSecondary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+            options.forEach { option ->
+                val isSelected = option == active
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isSelected) accent else CliBeatsTextPrimary,
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSort(option)
+                    },
                 )
             }
         }
@@ -634,9 +706,6 @@ private fun PlaylistActionsDialog(
         containerColor = CliBeatsSurface,
     )
 }
-
-private const val SORT_HINT_MS = 1_300L
-private const val SORT_HINT_OFFSET_PX = 130
 
 private fun clearAllAction(
     enabled: Boolean,

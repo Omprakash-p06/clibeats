@@ -10,7 +10,7 @@ import androidx.compose.ui.unit.lerp
  * Responsive vertical and horizontal metrics for Now Playing, computed from the safe-area container size
  * (after status bar, cutout, and gesture/3-button navigation bar insets) and font scale.
  *
- * Reserve space for the waveform and controls. The square cover can shrink below its 40% cap.
+ * Reserve space for the waveform and controls. The square cover can shrink below its 42% cap.
  */
 internal data class NowPlayingLayout(
     val artworkLimit: Dp,
@@ -34,6 +34,57 @@ internal data class NowPlayingLayout(
     val titleScaleFactor: Float,
 )
 
+internal data class NowPlayingMiddlePlacement(
+    val artTopPx: Int,
+    val artSidePx: Int,
+    val lyricsHeightPx: Int,
+    val infoTopPx: Int,
+)
+
+/**
+ * Places the square cover and the title/artist/quality block inside the safe vertical span between
+ * the header and the waveform so the info block always sits at the exact vertical midpoint between
+ * the cover's bottom edge and the waveform's top edge on every device and font scale.
+ */
+@Suppress("LongParameterList")
+internal fun computeNowPlayingMiddlePlacement(
+    containerWidthPx: Int,
+    containerHeightPx: Int,
+    infoHeightPx: Int,
+    artworkLimitPx: Int,
+    minInfoGapPx: Int,
+    lyricsProgress: Float,
+    lyricsTopGapPx: Int,
+    lyricsBottomGapPx: Int,
+): NowPlayingMiddlePlacement {
+    val t = lyricsProgress.coerceIn(0f, 1f)
+    val clampedInfoH = infoHeightPx.coerceAtLeast(0)
+    // Reserve 3 equal gaps: Header -> Artwork, Artwork -> Info, Info -> Waveform.
+    val artSide =
+        minOf(
+            containerWidthPx.coerceAtLeast(0),
+            artworkLimitPx.coerceAtLeast(0),
+            (containerHeightPx - clampedInfoH - minInfoGapPx * 3).coerceAtLeast(0),
+        )
+    val totalGapSpace = (containerHeightPx - artSide - clampedInfoH).coerceAtLeast(0)
+    val artTop = totalGapSpace / 3
+    val artBottom = artTop + artSide
+    val betweenArtAndWaveform = (containerHeightPx - artBottom).coerceAtLeast(clampedInfoH)
+    val normalInfoTop = artBottom + (betweenArtAndWaveform - clampedInfoH) / 2
+
+    val lyricsInfoTop = (containerHeightPx - lyricsBottomGapPx - clampedInfoH).coerceAtLeast(0)
+    val infoTop = (normalInfoTop + (lyricsInfoTop - normalInfoTop) * t).toInt()
+    val currentTopGap = (minInfoGapPx + (lyricsTopGapPx - minInfoGapPx) * t).toInt()
+    val lyricsHeight = (infoTop - currentTopGap).coerceAtLeast(0)
+
+    return NowPlayingMiddlePlacement(
+        artTopPx = artTop,
+        artSidePx = artSide,
+        lyricsHeightPx = lyricsHeight,
+        infoTopPx = infoTop,
+    )
+}
+
 internal fun nowPlayingLayout(
     availableWidth: Dp,
     availableHeight: Dp,
@@ -43,7 +94,7 @@ internal fun nowPlayingLayout(
     val horizontalPadding = lerp(20.dp, 24.dp, widthT)
     val contentWidth = (availableWidth - horizontalPadding * 2).coerceAtLeast(0.dp)
     val fontExtraDp = ((fontScale - 1f).coerceAtLeast(0f) * FONT_SCALE_EXTRA_DP).dp
-    val artworkLimit = minOf(contentWidth, availableHeight * 0.4f)
+    val artworkLimit = minOf(contentWidth, availableHeight * 0.42f)
     val chromeBudget = availableHeight - artworkLimit - fontExtraDp
     val compact =
         ((SPACIOUS_CHROME_BUDGET_DP - chromeBudget.value) / (SPACIOUS_CHROME_BUDGET_DP - COMPACT_CHROME_BUDGET_DP))
@@ -55,11 +106,11 @@ internal fun nowPlayingLayout(
         playingFromTopPadding = lerp(10.dp, 4.dp, compact),
         headerSourceHeight = lerp(64.dp, 50.dp, compact),
         afterHeaderGap = lerp(4.dp, 2.dp, compact),
-        afterArtworkGap = lerp(20.dp, 10.dp, compact),
+        afterArtworkGap = lerp(12.dp, 8.dp, compact),
         qualityPillTopGap = lerp(8.dp, 4.dp, compact),
-        afterInfoGap = lerp(16.dp, 6.dp, compact),
-        waveformFullHeight = (availableHeight * 0.22f).coerceIn(124.dp, 208.dp),
-        waveformLyricsHeight = (availableHeight * 0.16f).coerceIn(108.dp, 148.dp),
+        afterInfoGap = lerp(12.dp, 8.dp, compact),
+        waveformFullHeight = (availableHeight * 0.20f).coerceIn(116.dp, 192.dp),
+        waveformLyricsHeight = (availableHeight * 0.145f).coerceIn(100.dp, 138.dp),
         afterWaveformGap = lerp(24.dp, 6.dp, compact),
         volumeRowHeight = lerp(48.dp, 38.dp, compact),
         bottomRowBottomPadding = lerp(4.dp, 0.dp, compact),

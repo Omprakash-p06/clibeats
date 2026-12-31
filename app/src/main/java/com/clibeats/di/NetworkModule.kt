@@ -5,8 +5,10 @@ package com.clibeats.di
 import android.content.Context
 import com.clibeats.BuildConfig
 import com.clibeats.data.network.NetworkMonitor
+import com.clibeats.data.network.YouTubeAddressFamily
 import com.clibeats.data.provider.api.InnerTubeApi
 import com.clibeats.data.provider.api.InnerTubeHeaderInterceptor
+import com.clibeats.data.provider.api.InnerTubeSessionManager
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import dagger.Module
 import dagger.Provides
@@ -20,6 +22,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.inject.Named
 import javax.inject.Singleton
@@ -28,13 +31,13 @@ private const val INNERTUBE_BASE_URL = "https://music.youtube.com/youtubei/v1/"
 private const val READ_TIMEOUT_SECONDS = 15L
 private const val CONNECT_TIMEOUT_SECONDS = 10L
 
-// Chunked 512 KB range fetches complete in ~100-400 ms; 20s read timeout tolerates slow
+// Chunked range fetches complete in ~100-400 ms; 20s read timeout tolerates slow
 // mobile networks while catching half-open zombie sockets 3x faster than a 60s wait.
 private const val STREAMING_READ_TIMEOUT_SECONDS = 20L
 private const val STREAMING_CONNECT_TIMEOUT_SECONDS = 10L
 private const val STREAM_RESOLVE_READ_TIMEOUT_SECONDS = 10L
 private const val STREAM_RESOLVE_CONNECT_TIMEOUT_SECONDS = 8L
-private const val MAX_IDLE_CONNECTIONS = 10
+private const val MAX_IDLE_CONNECTIONS = 16
 private const val KEEP_ALIVE_MINUTES = 5L
 private const val MAX_REQUESTS = 64
 private const val MAX_REQUESTS_PER_HOST = 16
@@ -42,6 +45,37 @@ private const val MAX_REQUESTS_PER_HOST = 16
 @Module
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
+    // Shared dispatcher, connection pool, and DNS/IP-family alignment across all YouTube
+    // API (/player, /search, /browse) and googlevideo.com media clients so minted URLs and
+    // media fetches always land on the same address family.
+    private val sharedDispatcher =
+        Dispatcher().apply {
+            maxRequests = MAX_REQUESTS
+            maxRequestsPerHost = MAX_REQUESTS_PER_HOST
+        }
+
+    private val sharedConnectionPool =
+        ConnectionPool(MAX_IDLE_CONNECTIONS, KEEP_ALIVE_MINUTES, TimeUnit.MINUTES)
+
+    private val evictionExecutor =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "yt-pool-evict").apply { isDaemon = true }
+        }
+
+    init {
+        YouTubeAddressFamily.evictConnections = {
+            evictionExecutor.execute { runCatching { sharedConnectionPool.evictAll() } }
+        }
+    }
+
+    private fun baseClientBuilder(): OkHttpClient.Builder =
+        OkHttpClient.Builder()
+            .dispatcher(sharedDispatcher)
+            .connectionPool(sharedConnectionPool)
+            .dns(YouTubeAddressFamily.dns)
+            .addInterceptor(YouTubeAddressFamily.connectGuard)
+            .retryOnConnectionFailure(true)
+
     @Provides
     @Singleton
     fun provideJson(): Json =
@@ -53,15 +87,8 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient {
-        val dispatcher =
-            Dispatcher().apply {
-                maxRequests = MAX_REQUESTS
-                maxRequestsPerHost = MAX_REQUESTS_PER_HOST
-            }
         val builder =
-            OkHttpClient.Builder()
-                .dispatcher(dispatcher)
-                .connectionPool(ConnectionPool(MAX_IDLE_CONNECTIONS, KEEP_ALIVE_MINUTES, TimeUnit.MINUTES))
+            baseClientBuilder()
                 .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
 
@@ -77,60 +104,44 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideInnerTubeHeaderInterceptor(): InnerTubeHeaderInterceptor = InnerTubeHeaderInterceptor()
+    fun provideInnerTubeHeaderInterceptor(
+        sessionManager: InnerTubeSessionManager,
+        authStore: com.clibeats.data.auth.YouTubeAuthStore,
+    ): InnerTubeHeaderInterceptor = InnerTubeHeaderInterceptor(sessionManager, authStore)
 
     @Provides
     @Singleton
     @Named(MEDIA_STREAMING_QUALIFIER)
-    fun provideMediaStreamingOkHttpClient(): OkHttpClient {
-        val dispatcher =
-            Dispatcher().apply {
-                maxRequests = MAX_REQUESTS
-                maxRequestsPerHost = MAX_REQUESTS_PER_HOST
-            }
-        return OkHttpClient.Builder()
-            .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(MAX_IDLE_CONNECTIONS, KEEP_ALIVE_MINUTES, TimeUnit.MINUTES))
+    fun provideMediaStreamingOkHttpClient(): OkHttpClient =
+        baseClientBuilder()
             .readTimeout(STREAMING_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .connectTimeout(STREAMING_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
             .build()
-    }
 
     @Provides
     @Singleton
     @Named(STREAM_RESOLVE_QUALIFIER)
-    fun provideStreamResolveOkHttpClient(): OkHttpClient {
-        val dispatcher =
-            Dispatcher().apply {
-                maxRequests = MAX_REQUESTS
-                maxRequestsPerHost = MAX_REQUESTS_PER_HOST
-            }
-        return OkHttpClient.Builder()
-            .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(MAX_IDLE_CONNECTIONS, KEEP_ALIVE_MINUTES, TimeUnit.MINUTES))
+    fun provideStreamResolveOkHttpClient(): OkHttpClient =
+        baseClientBuilder()
             .readTimeout(STREAM_RESOLVE_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .connectTimeout(STREAM_RESOLVE_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
             .build()
-    }
 
     @Provides
     @Singleton
     @Named(INNERTUBE_OKHTTP_QUALIFIER)
-    fun provideInnerTubeOkHttpClient(innerTubeHeaderInterceptor: InnerTubeHeaderInterceptor): OkHttpClient {
-        val dispatcher =
-            Dispatcher().apply {
-                maxRequests = MAX_REQUESTS
-                maxRequestsPerHost = MAX_REQUESTS_PER_HOST
-            }
-        return OkHttpClient.Builder()
-            .dispatcher(dispatcher)
-            .connectionPool(ConnectionPool(MAX_IDLE_CONNECTIONS, KEEP_ALIVE_MINUTES, TimeUnit.MINUTES))
-            .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .addInterceptor(innerTubeHeaderInterceptor)
-            .build()
+    fun provideInnerTubeOkHttpClient(
+        innerTubeHeaderInterceptor: InnerTubeHeaderInterceptor,
+        sessionManager: InnerTubeSessionManager = InnerTubeSessionManager(),
+    ): OkHttpClient {
+        val client =
+            baseClientBuilder()
+                .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .addInterceptor(innerTubeHeaderInterceptor)
+                .build()
+        sessionManager.attachClient(client)
+        return client
     }
 
     @Provides
@@ -146,9 +157,29 @@ object NetworkModule {
             .build()
             .create(InnerTubeApi::class.java)
 
+    /**
+     * Separate InnerTube Retrofit client backed by [STREAM_RESOLVE_QUALIFIER] for fallback
+     * `/player` calls using IOS/ANDROID_VR/ANDROID_MUSIC User-Agents, keeping mobile/VR client
+     * headers isolated from the `WEB_REMIX` search/browse HTTP/2 connection pool.
+     */
+    @Provides
+    @Singleton
+    @Named(PLAYER_INNERTUBE_API_QUALIFIER)
+    fun providePlayerInnerTubeApi(
+        @Named(STREAM_RESOLVE_QUALIFIER) streamResolveOkHttpClient: OkHttpClient,
+        json: Json,
+    ): InnerTubeApi =
+        Retrofit.Builder()
+            .baseUrl(INNERTUBE_BASE_URL)
+            .client(streamResolveOkHttpClient)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(InnerTubeApi::class.java)
+
     const val INNERTUBE_OKHTTP_QUALIFIER = "innertube_okhttp_client"
     const val MEDIA_STREAMING_QUALIFIER = "media_streaming_okhttp_client"
     const val STREAM_RESOLVE_QUALIFIER = "stream_resolve_okhttp_client"
+    const val PLAYER_INNERTUBE_API_QUALIFIER = "player_innertube_api"
 
     @Provides
     @Singleton

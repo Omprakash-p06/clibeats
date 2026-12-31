@@ -25,9 +25,13 @@ import com.clibeats.presentation.theme.LocalAccentColor
 private const val LOCAL_HINT =
     "Tags (title / artist / album) are read from the files. FLAC, MP3, WAV, M4A, OGG, OPUS."
 
-internal fun folderLabel(treeUri: String): String =
-    runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(treeUri)).substringAfter(':').ifBlank { "/" } }
+internal fun folderLabel(treeUri: String): String {
+    if (treeUri == com.clibeats.data.scan.LocalMusicScanner.DEFAULT_MUSIC_URI) {
+        return "Internal Storage / Music (default)"
+    }
+    return runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(treeUri)).substringAfter(':').ifBlank { "/" } }
         .getOrDefault(treeUri)
+}
 
 private fun trackCountLabel(count: Int): String = if (count == 1) "1 track in library" else "$count tracks in library"
 

@@ -60,9 +60,13 @@ class AppPreferences
             val PLAYLIST_VIEW = stringPreferencesKey("playlist_view")
             val PLAYLIST_ORDER = stringPreferencesKey("playlist_order")
             val LIBRARY_GROUP_VIEW = stringPreferencesKey("library_group_view")
+            val LIBRARY_TRACK_VIEW = stringPreferencesKey("library_track_view")
             val LYRICS_TRANSLATE = booleanPreferencesKey("lyrics_translate")
             val LIBRARY_ARTIST_SORT = stringPreferencesKey("library_artist_sort")
             val LIBRARY_ALBUM_SORT = stringPreferencesKey("library_album_sort")
+            val LIBRARY_TRACK_SORT = stringPreferencesKey("library_track_sort")
+            val LIBRARY_FOLDER_SORT = stringPreferencesKey("library_folder_sort")
+            val GOOGLE_SIGN_IN_PROMPT_V3_SHOWN = booleanPreferencesKey("google_sign_in_prompt_v3_shown")
             val SECONDARY_RIGHT = stringPreferencesKey("song_secondary_right")
             val SECONDARY_LEFT = stringPreferencesKey("song_secondary_left")
             val GESTURE_SONG_RIGHT = stringPreferencesKey("gesture_song_right_action")
@@ -87,6 +91,7 @@ class AppPreferences
             val PLAYBACK_DND = booleanPreferencesKey("playback_dnd")
             val BATTERY_SAVER = booleanPreferencesKey("battery_saver")
             val AUTOPLAY_ENABLED = booleanPreferencesKey("autoplay_enabled")
+            val QUEUE_BEFORE_RADIO = booleanPreferencesKey("queue_before_radio")
             val ARTWORK_CACHE_MB = intPreferencesKey("artwork_cache_mb")
             val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
             val LOCAL_MUSIC_TREE_URI = stringPreferencesKey("local_music_tree_uri") // legacy single folder
@@ -108,14 +113,12 @@ class AppPreferences
             val UPDATE_DOWNLOAD_VERSION = stringPreferencesKey("update_download_version")
             val UPDATE_DOWNLOAD_SHA256 = stringPreferencesKey("update_download_sha256")
             val MIRROR_BACKUPS_TO_DOWNLOADS = booleanPreferencesKey("mirror_backups_to_downloads")
-            val LOCK_MOTION = booleanPreferencesKey("lock_motion")
             val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
             val EQ_PRESET = stringPreferencesKey("eq_preset")
             val EQ_GAINS_DB = stringPreferencesKey("eq_gains_db")
             val EQ_PREAMP_DB = floatPreferencesKey("eq_preamp_db")
             val WIDGET_STYLE = stringPreferencesKey("widget_style")
             val WIDGET_OPACITY_PERCENT = intPreferencesKey("widget_opacity_percent")
-            val IMPORTANT_FEEDBACK = booleanPreferencesKey("important_feedback")
             val ANIMATED_COVERS = booleanPreferencesKey("animated_covers")
             val ANIMATED_BACKGROUND = booleanPreferencesKey("animated_background")
         }
@@ -369,6 +372,17 @@ class AppPreferences
             dataStore.edit { it[Keys.AUTOPLAY_ENABLED] = enabled }
         }
 
+        /**
+         * When true (default, Spotify/YouTube Music style), Add to queue inserts ahead of autoplay
+         * radio tracks; when false, Add to queue always appends to the very bottom after radio.
+         */
+        val queueBeforeRadio: Flow<Boolean> =
+            dataStore.data.map { prefs -> prefs[Keys.QUEUE_BEFORE_RADIO] ?: true }
+
+        suspend fun setQueueBeforeRadio(beforeRadio: Boolean) {
+            dataStore.edit { it[Keys.QUEUE_BEFORE_RADIO] = beforeRadio }
+        }
+
         /** SAF tree URIs of all folders scanned for local music (includes the legacy single folder). */
         val localMusicTreeUris: Flow<List<String>> =
             dataStore.data.map { prefs ->
@@ -517,29 +531,17 @@ class AppPreferences
             dataStore.edit { it[Keys.BATTERY_SAVER] = on }
         }
 
-        val importantFeedback = dataStore.data.map { it[Keys.IMPORTANT_FEEDBACK] ?: false }
-
-        suspend fun setImportantFeedback(on: Boolean) {
-            dataStore.edit { it[Keys.IMPORTANT_FEEDBACK] = on }
-        }
-
-        val animatedCovers: Flow<Boolean> = dataStore.data.map { it[Keys.ANIMATED_COVERS] ?: true }
+        val animatedCovers: Flow<Boolean> = dataStore.data.map { it[Keys.ANIMATED_COVERS] ?: false }
 
         suspend fun setAnimatedCovers(on: Boolean) {
             dataStore.edit { it[Keys.ANIMATED_COVERS] = on }
         }
 
-        /** Sync and blur Now Playing's background with animated album art when available. */
-        val animatedBackground: Flow<Boolean> = dataStore.data.map { it[Keys.ANIMATED_BACKGROUND] ?: true }
+        /** Sync and blur Now Playing's background with animated album art when available (off by default). */
+        val animatedBackground: Flow<Boolean> = dataStore.data.map { it[Keys.ANIMATED_BACKGROUND] ?: false }
 
         suspend fun setAnimatedBackground(on: Boolean) {
             dataStore.edit { it[Keys.ANIMATED_BACKGROUND] = on }
-        }
-
-        val lockMotion: Flow<Boolean> = dataStore.data.map { it[Keys.LOCK_MOTION] ?: true }
-
-        suspend fun setLockMotion(on: Boolean) {
-            dataStore.edit { it[Keys.LOCK_MOTION] = on }
         }
 
         /** Settings → Equalizer: on/off, preset, per-band gains and pre-amp, restored with backups. */
@@ -636,7 +638,7 @@ class AppPreferences
                     tabSwipe = it[Keys.GESTURE_TABS] ?: true,
                     nowPlayingSwipeDown = it[Keys.GESTURE_NP_DOWN] ?: true,
                     nowPlayingSwipeUp = it[Keys.GESTURE_NP_UP] ?: true,
-                    dragSongs = it[Keys.DRAG_SONGS] ?: false,
+                    dragSongs = it[Keys.DRAG_SONGS] ?: true,
                     artworkSwipe = it[Keys.GESTURE_PLAYER_SWIPE] ?: true,
                     miniPlayerSwipe = it[Keys.GESTURE_MINI_SWIPE] ?: it[Keys.GESTURE_PLAYER_SWIPE] ?: true,
                 )
@@ -718,9 +720,22 @@ class AppPreferences
         /** Library Artists / Albums layout (a PlaylistViewMode name); null = default. */
         val libraryGroupView: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_GROUP_VIEW] }
 
-        /** Library sort for Artists and for Albums, each remembered on its own. */
+        /** Library Tracks layout (a PlaylistViewMode name); null = default (LIST). */
+        val libraryTrackView: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_TRACK_VIEW] }
+
+        /** Library sort for Artists, Albums, Tracks, and Folders, each remembered on its own. */
         val libraryArtistSort: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_ARTIST_SORT] }
         val libraryAlbumSort: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_ALBUM_SORT] }
+        val libraryTrackSort: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_TRACK_SORT] }
+        val libraryFolderSort: Flow<String?> = dataStore.data.map { it[Keys.LIBRARY_FOLDER_SORT] }
+
+        /** True once the one-time v3.0.0 Google sign-in prompt has been shown or dismissed. */
+        val googleSignInPromptShown: Flow<Boolean> =
+            dataStore.data.map { it[Keys.GOOGLE_SIGN_IN_PROMPT_V3_SHOWN] ?: false }
+
+        suspend fun markGoogleSignInPromptShown() {
+            dataStore.edit { it[Keys.GOOGLE_SIGN_IN_PROMPT_V3_SHOWN] = true }
+        }
 
         suspend fun setLibrarySort(
             albums: Boolean,
@@ -729,8 +744,20 @@ class AppPreferences
             dataStore.edit { it[if (albums) Keys.LIBRARY_ALBUM_SORT else Keys.LIBRARY_ARTIST_SORT] = name }
         }
 
+        suspend fun setLibraryTrackSort(name: String) {
+            dataStore.edit { it[Keys.LIBRARY_TRACK_SORT] = name }
+        }
+
+        suspend fun setLibraryFolderSort(name: String) {
+            dataStore.edit { it[Keys.LIBRARY_FOLDER_SORT] = name }
+        }
+
         suspend fun setLibraryGroupView(name: String) {
             dataStore.edit { it[Keys.LIBRARY_GROUP_VIEW] = name }
+        }
+
+        suspend fun setLibraryTrackView(name: String) {
+            dataStore.edit { it[Keys.LIBRARY_TRACK_VIEW] = name }
         }
 
         suspend fun setPlaylistView(name: String) {
@@ -793,6 +820,7 @@ private val NOT_BACKED_UP =
         "local_music_tree_uris",
         // Restoring from the setup screen must not close setup before a folder and source are picked.
         "onboarding_done",
+        "google_sign_in_prompt_v3_shown",
         "recent_search_tracks",
         "update_last_check_at",
         "update_etag",

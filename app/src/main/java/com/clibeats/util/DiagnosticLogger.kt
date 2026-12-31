@@ -50,8 +50,49 @@ object DiagnosticLogger {
     fun logSearchResponse(
         traceId: String,
         count: Int,
+        durationMs: Long = -1L,
+        httpCode: Int = 200,
     ) {
-        safeLog(Log.INFO, "[$traceId] SEARCH_RESPONSE: found $count tracks")
+        val timing = if (durationMs >= 0L) ", durationMs=$durationMs" else ""
+        safeLog(Log.INFO, "[$traceId] SEARCH_RESPONSE: http=$httpCode, found=$count$timing")
+    }
+
+    fun logNetworkTransition(
+        generation: Long,
+        online: Boolean,
+        reason: String,
+    ) {
+        safeLog(Log.INFO, "[net:$generation] NETWORK_TRANSITION: online=$online, reason=$reason")
+    }
+
+    fun logStreamSeek(
+        posMs: Long,
+        targetMs: Long,
+        bufMs: Long,
+        reason: String,
+    ) {
+        safeLog(Log.INFO, "[player] STREAM_SEEK: posMs=$posMs, targetMs=$targetMs, bufMs=$bufMs, reason=$reason")
+    }
+
+    fun logChunkRange(
+        reqStart: Long,
+        reqLength: Long,
+        httpCode: Int,
+        returnedLength: Long,
+        note: String = "",
+    ) {
+        val suffix = if (note.isNotEmpty()) ", note=$note" else ""
+        safeLog(
+            Log.INFO,
+            "[chunk] RANGE: start=$reqStart, reqLen=$reqLength, http=$httpCode, retLen=$returnedLength$suffix",
+        )
+    }
+
+    fun logRecovery(
+        event: String,
+        detail: String,
+    ) {
+        safeLog(Log.INFO, "[recovery] $event: $detail")
     }
 
     fun logTrackSelected(

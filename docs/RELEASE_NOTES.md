@@ -1,41 +1,46 @@
-# CLIBeats 2.20.0
+# CLIBeats 3.0.0
 
-**Android 8.0 and newer** · Install `CLIBeats-v2.20.0.apk` over your existing app. The download includes a separate `SHA256SUMS.txt` for verification.
+**Android 8.0 and newer** · Install `CLIBeats-v3.0.0.apk` over your existing app. The download includes a separate `SHA256SUMS.txt` for verification.
 
-This update brings local and online music into one search, improves playback on unreliable connections and gives you more control over artwork, gestures and sound.
+CLIBeats 3.0.0 introduces optional YouTube Music (Google) sign-in with live playlist & Like sync, YouTube Music Premium 256 kbps playback, a redesigned Home & Charts Hub, Library Folders with a dedicated Playlists hub, song sharing via YouTube Music links, Queue-before-radio control, and major search and playback reliability fixes.
 
-## Music and search
+## YouTube Music (Google) account & sync
 
-- **One search for your library and YouTube Music.** Local matches appear first. A phone or globe marks the source, and both versions of the same recording stay available. Matching playlists start collapsed. Swipe or hold a song for queue and playlist actions.
-- **Playback recovery.** Smaller network requests, more buffering and cancellation of competing preloads help songs start and keep playing. If a stream stalls, CLIBeats can clear failed cache entries, try another format and retry with increasing delays. Pausing or skipping cancels pending recovery.
-- **Network changes.** Artist pages, albums, search and online collections can retry after connectivity improves while keeping loaded results visible.
-- **Lyrics.** Audio gets priority at startup. CLIBeats prefers syllable timing, then line timing, then plain text. Better timing can replace a cached lower-quality match.
-- **Sound.** High-precision processing is automatic on compatible devices. The quality panel distinguishes the source from the app’s audio output. A 32-bit float output does not change a lossy stream into lossless audio or guarantee the hardware’s output format.
+- **Sign in with YouTube Music (Google):** Optional sign-in under **Settings → Account** (plus a one-time welcome prompt on launch). Keeps your library personalized with better Home recommendations and Radio autoplay.
+- **Complete live playlist sync:** Syncs full YouTube Music playlists beyond the first 100 tracks with accurate track counts on both Library cards and inside each playlist, plus live Like / Unlike synchronization.
+- **YouTube Music Premium 256 kbps:** Signed-in Premium accounts stream higher-bitrate audio automatically.
 
-## Artwork and controls
+## Search, playback & reliability
 
-Motion covers can now animate the blurred Now Playing background in sync. Lock-screen and notification artwork use separate edge-to-edge crops that account for faces and other subjects. Android still controls the native media card, clock and fingerprint prompt.
+- **Reliable separated Online & Local search:** Public YouTube Music search runs with proper locale (`hl`/`gl`) handling and improved ranking so official releases appear at the top; local search matches across hyphens, spaces, and punctuation (e.g. `Nod-Krai` matches `nodkrai`).
+- **HTTP 403 & instant seek fixes:** Eliminated HTTP 403 errors across search, browse, playback, seeking, and downloads with per-client stream headers and probing; fixed start pause/resume stutter and restored instant seeking.
+- **Lyrics end-jump fix:** Fixed synced lyrics jumping near track boundaries.
 
-Action messages appear above the mini player while browsing and at the top of Now Playing. Supported actions, including adding songs to a playlist, offer Undo.
+## Home, Charts Hub & onboarding
 
-## Settings and defaults
+- **Redesigned Explore Home & Charts Hub:** Compact Online / Local status bar, reordered Explore shelves, 6-tile Recent small grid, and a dedicated **Charts Hub**.
+- **Redesigned 4-step onboarding:** Faster, clearer first-run setup for music source, folders, and preferences.
 
-These are the defaults for a fresh install. Existing saved preferences may differ.
+## Library, playlists, queue & sharing
 
-| Setting | Default | How to use it |
+- **Library Folders & A–Z scrollbar:** Browse local music by folder with an A–Z fast scrollbar; `.m3u` / `.m3u8` playlists are grouped inside a dedicated **Playlists** hub pinned at the bottom of **Library → Folders** showing each file's path.
+- **Ghost track cleanup:** Automatically skips zero-byte or missing MediaStore entries during local scans.
+- **Share songs (YouTube Music links):** Tap **Share** in any song's menu (Home, Playlists hold → 3-dot menu, Library, Search, Artist & Album pages) or directly in **Now Playing** to share accurate `https://music.youtube.com/watch?v=...` links (or title & artist for local files).
+- **Playlist duplicate protection:** Prevents adding the same song twice to a playlist across different release IDs or ID formats.
+- **Queue before radio & swipe cues:** Added **Settings → Playback & quality → Queue before radio** (default **On** so manually queued songs play ahead of radio; turn **Off** to append below radio with an `ADDED TO QUEUE` divider). Added an armed swipe visual cue and locked outer tab paging inside playlists so right-swiping to queue works reliably.
+- **Default export to `Music/CLIBeats`:** Added one-tap **`EXPORT TO MUSIC/CLIBEATS`** above **`EXPORT TO FOLDER`** in **Settings → Downloads**.
+
+## Now Playing & defaults
+
+- **Centered Now Playing layout:** Title, artist, and quality pill sit evenly centered between the album art and waveform across all screen sizes and aspect ratios, with a cleaner File Info sheet.
+- **Fresh-install defaults updated:**
+
+| Setting | Default | Where to change |
 | --- | --- | --- |
-| Animated covers | On | Settings → Appearance → Now Playing. Supported tracks can use motion artwork. |
-| Animated blurred background | On | Toggle separately under Now Playing. Background blur requires Android 12 or newer. |
-| Lock screen album art | Off | Settings → Appearance → Lock screen. Pick a restore image once before enabling. Only the lock wallpaper changes. |
-| Auto subject framing | On | Turn it off to adjust the lock-screen focal point manually. |
-| Animate live wallpaper | On when the CLIBeats live wallpaper is active | Applying a live wallpaper is optional. This switch does not animate static covers. Android decides which screens are available. |
-| Important only | Off | Settings → Appearance → Feedback messages. All action messages are shown by default. |
-| Drag for two actions | Off | Settings → Gestures. A single swipe right queues a song and left toggles Favorite. Enable dragging for a short action at 25% or a second action at 50%. The longer drag defaults to Play Next on the right and Add to Playlist on the left. |
-| Album art and mini player swipes | Both on | Separate switches in Gestures. Swipe left for next and right for previous. |
-| Volume boost | Off | Tap the volume percentage in Now Playing to access boost up to 200%. Start low and use Reset to return to normal. |
+| Animated covers | Off | Settings → Appearance → Now Playing |
+| Animated blurred background | Off | Settings → Appearance → Now Playing |
+| Queue before radio | On | Settings → Playback & quality |
+| Drag for two actions | On | Settings → Gestures |
+| Lock screen album art | Removed | Standard Android media notification artwork is used instead |
 
-**Wallpaper restoration.** With static lock art enabled, CLIBeats restores your chosen image after an eight-second pause, when playback ends or when you dismiss the app from Recents. If you choose a different wallpaper in Android, CLIBeats stops replacing it. If your phone only offers a combined Home and Lock destination for live wallpaper, use static lock art to keep Home unchanged.
-
-Thanks to @Omprakash-p06 for the playback stall investigation and recovery work in #49.
-
-[Earlier releases through 2.15.0](https://github.com/Omprakash-p06/clibeats/blob/main/docs/RELEASE_HISTORY.md)
+[Earlier releases through 2.20.0](https://github.com/Omprakash-p06/clibeats/blob/main/docs/RELEASE_HISTORY.md)

@@ -28,8 +28,8 @@ class OnboardingViewModel
         private val snapshotManager: LibrarySnapshotManager? = null,
         private val playlistExchangeManager: PlaylistExchangeManager? = null,
     ) : ViewModel() {
-        private val _folderName = MutableStateFlow<String?>(null)
-        val folderName: StateFlow<String?> = _folderName.asStateFlow()
+        private val _extraFolders = MutableStateFlow<List<String>>(emptyList())
+        val extraFolders: StateFlow<List<String>> = _extraFolders.asStateFlow()
 
         /** True when Android's backup brought back a snapshot from the previous install. */
         private val _canRestore = MutableStateFlow(snapshotManager?.hasSnapshot() == true)
@@ -68,18 +68,30 @@ class OnboardingViewModel
             viewModelScope.launch { appPreferences.setThemeMode(mode.name) }
         }
 
-        /** Permission is persisted by the screen; save the folder and start scanning in the background. */
+        /** Registers Android's default `Internal Storage / Music` folder via MediaStore and scans it. */
+        fun enableDefaultMusicFolder() {
+            viewModelScope.launch {
+                appPreferences.addLocalMusicTreeUri(LocalMusicScanner.DEFAULT_MUSIC_URI)
+                runCatching { localMusicScanner.scan(appPreferences.localMusicTreeUris.first().map(Uri::parse)) }
+            }
+        }
+
+        /** Adds an extra SAF folder picked by the user and starts scanning in the background. */
         fun onFolderPicked(uri: Uri) {
-            _folderName.value = uri.lastPathSegment?.substringAfterLast(':')?.ifBlank { null } ?: "Selected folder"
+            val label = uri.lastPathSegment?.substringAfterLast(':')?.ifBlank { null } ?: "Selected folder"
+            if (label !in _extraFolders.value) {
+                _extraFolders.value = _extraFolders.value + label
+            }
             viewModelScope.launch {
                 appPreferences.addLocalMusicTreeUri(uri.toString())
                 runCatching { localMusicScanner.scan(appPreferences.localMusicTreeUris.first().map(Uri::parse)) }
             }
         }
 
-        fun finish(useLocal: Boolean) {
+        /** Finishes onboarding with Online (YouTube Music) as the default source. */
+        fun finish() {
             viewModelScope.launch {
-                appPreferences.setActiveProviderId(if (useLocal) "local" else ProviderRegistry.DEFAULT_PROVIDER_ID)
+                appPreferences.setActiveProviderId(ProviderRegistry.DEFAULT_PROVIDER_ID)
                 appPreferences.setOnboardingDone()
             }
         }

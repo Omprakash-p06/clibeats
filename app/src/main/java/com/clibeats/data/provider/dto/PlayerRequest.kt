@@ -3,6 +3,8 @@
 package com.clibeats.data.provider.dto
 
 import com.clibeats.data.provider.youtube.YouTubeClientConfig
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -14,20 +16,26 @@ data class PlayerRequest(
     val racyCheckOk: Boolean = true,
 ) {
     companion object {
+        @Suppress("LongParameterList")
         fun forClient(
             videoId: String,
             config: YouTubeClientConfig,
             poToken: String? = null,
             visitorData: String? = null,
             signatureTimestamp: Int = 0,
+            onBehalfOfUser: String? = null,
         ): PlayerRequest =
             PlayerRequest(
-                context = InnerTubeContext.forClient(config, poToken, visitorData),
+                context = InnerTubeContext.forClient(config, poToken, visitorData, onBehalfOfUser),
                 videoId = videoId,
                 playbackContext =
-                    PlaybackContext(
-                        contentPlaybackContext = ContentPlaybackContext(signatureTimestamp = signatureTimestamp),
-                    ),
+                    if (signatureTimestamp > 0) {
+                        PlaybackContext(
+                            contentPlaybackContext = ContentPlaybackContext(signatureTimestamp = signatureTimestamp),
+                        )
+                    } else {
+                        null
+                    },
             )
     }
 }
@@ -36,24 +44,34 @@ data class PlayerRequest(
 data class InnerTubeContext(
     val client: InnerTubeClient,
     val user: InnerTubeUser? = null,
+    val request: InnerTubeRequest? = null,
     val serviceIntegrityDimensions: ServiceIntegrityDimensions? = null,
 ) {
     companion object {
-        fun default(): InnerTubeContext =
+        fun default(
+            visitorData: String? = null,
+            clientVersion: String = com.clibeats.data.provider.api.InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION,
+        ): InnerTubeContext =
             InnerTubeContext(
                 client =
                     InnerTubeClient(
-                        clientName = "WEB_REMIX",
-                        clientVersion = "1.20240618.01.00",
+                        clientName = com.clibeats.data.provider.api.InnerTubeSessionManager.WEB_REMIX_CLIENT_NAME,
+                        clientVersion = clientVersion,
+                        osName = com.clibeats.data.provider.api.InnerTubeSessionManager.WEB_REMIX_OS_NAME,
+                        osVersion = com.clibeats.data.provider.api.InnerTubeSessionManager.WEB_REMIX_OS_VERSION,
+                        visitorData = visitorData,
                         hl = UserLocale.hl,
                         gl = UserLocale.gl,
                     ),
+                user = InnerTubeUser(lockedSafetyMode = false),
+                request = InnerTubeRequest(useSsl = true),
             )
 
         fun forClient(
             config: YouTubeClientConfig,
             poToken: String? = null,
             visitorData: String? = null,
+            onBehalfOfUser: String? = null,
         ): InnerTubeContext =
             InnerTubeContext(
                 client =
@@ -68,11 +86,18 @@ data class InnerTubeContext(
                         hl = UserLocale.hl,
                         gl = UserLocale.gl,
                     ),
+                user =
+                    if (!onBehalfOfUser.isNullOrBlank()) {
+                        InnerTubeUser(lockedSafetyMode = false, onBehalfOfUser = onBehalfOfUser)
+                    } else {
+                        null
+                    },
                 serviceIntegrityDimensions = poToken?.let { ServiceIntegrityDimensions(poToken = it) },
             )
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class InnerTubeClient(
     val clientName: String,
@@ -82,13 +107,19 @@ data class InnerTubeClient(
     val deviceModel: String? = null,
     val userAgent: String? = null,
     val visitorData: String? = null,
-    val hl: String = UserLocale.hl,
-    val gl: String = UserLocale.gl,
+    @EncodeDefault val hl: String = UserLocale.hl,
+    @EncodeDefault val gl: String = UserLocale.gl,
 )
 
 @Serializable
 data class InnerTubeUser(
     val lockedSafetyMode: Boolean = false,
+    val onBehalfOfUser: String? = null,
+)
+
+@Serializable
+data class InnerTubeRequest(
+    val useSsl: Boolean = true,
 )
 
 @Serializable

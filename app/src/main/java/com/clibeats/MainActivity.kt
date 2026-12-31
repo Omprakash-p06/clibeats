@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -56,6 +57,9 @@ import com.clibeats.presentation.theme.ThemeViewModel
 import com.clibeats.presentation.update.UpdatePrompt
 import com.clibeats.presentation.update.UpdateViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import kotlin.math.abs
 
@@ -63,7 +67,7 @@ import kotlin.math.abs
 class MainActivity : ComponentActivity() {
     @Inject lateinit var incomingLinks: IncomingLinks
 
-    @Inject lateinit var lockWallpaperController: com.clibeats.playback.lockscreen.LockWallpaperController
+    @Inject lateinit var networkMonitor: com.clibeats.data.network.NetworkMonitor
 
     private var openNowPlayingRequested by mutableStateOf(false)
 
@@ -106,7 +110,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        lockWallpaperController.onAppReopened()
+        networkMonitor.refreshActiveNetwork()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -156,7 +160,10 @@ private fun AppContent(
     // Double-tap can arrive while the pager is still sliding from Home; focus once Search settles.
     var pendingSearchFocus by remember { mutableStateOf(false) }
     var lastSearchTapAt by remember { mutableLongStateOf(0L) }
+    var pendingSearchToggleJob by remember { mutableStateOf<Job?>(null) }
+    val tabTapScope = rememberCoroutineScope()
     var toggleHomeSource by remember { mutableStateOf(false) }
+    var toggleSearchSource by remember { mutableStateOf(false) }
     var toggleLibraryMode by remember { mutableStateOf(false) }
     var settingsToList by remember { mutableStateOf(false) }
 
@@ -195,17 +202,34 @@ private fun AppContent(
     }
 
     val onTabSelected: (MainTab) -> Unit = { tab ->
-        if (tab != MainTab.SEARCH) pendingSearchFocus = false
+        if (tab != MainTab.SEARCH) {
+            pendingSearchFocus = false
+            pendingSearchToggleJob?.cancel()
+            pendingSearchToggleJob = null
+        }
         val reTapAtRoot = router.selectTab(tab)
         if (tab == MainTab.SEARCH) {
             val now = SystemClock.uptimeMillis()
             val doubleTap = now - lastSearchTapAt < DOUBLE_TAP_MS
-            lastSearchTapAt = now
             if (doubleTap) {
+                lastSearchTapAt = 0L
+                pendingSearchToggleJob?.cancel()
+                pendingSearchToggleJob = null
                 if (pagerState.currentPage == MainTab.SEARCH.ordinal && !pagerState.isScrollInProgress) {
                     focusSearch = true
                 } else {
                     pendingSearchFocus = true
+                }
+            } else {
+                lastSearchTapAt = now
+                if (reTapAtRoot) {
+                    pendingSearchToggleJob?.cancel()
+                    pendingSearchToggleJob =
+                        tabTapScope.launch {
+                            delay(DOUBLE_TAP_MS)
+                            pendingSearchToggleJob = null
+                            toggleSearchSource = true
+                        }
                 }
             }
         } else if (reTapAtRoot) {
@@ -231,6 +255,29 @@ private fun AppContent(
     val updateViewModel: UpdateViewModel = hiltViewModel()
     LaunchedEffect(Unit) { updateViewModel.onAppStart() }
     UpdatePrompt(viewModel = updateViewModel)
+
+    val signInPromptViewModel: com.clibeats.presentation.settings.GoogleSignInPromptViewModel = hiltViewModel()
+    val shouldPromptSignIn by signInPromptViewModel.shouldPrompt.collectAsStateWithLifecycle()
+    var showStartupSignInWebView by remember { mutableStateOf(false) }
+    if (shouldPromptSignIn && !showStartupSignInWebView) {
+        com.clibeats.presentation.settings.GoogleSignInBenefitsDialog(
+            isStartupPrompt = true,
+            onContinue = {
+                signInPromptViewModel.dismissPrompt()
+                showStartupSignInWebView = true
+            },
+            onDismiss = signInPromptViewModel::dismissPrompt,
+        )
+    }
+    if (showStartupSignInWebView) {
+        com.clibeats.presentation.settings.YouTubeSignInDialog(
+            onSignedIn = { session ->
+                showStartupSignInWebView = false
+                signInPromptViewModel.onSignedIn(session)
+            },
+            onDismiss = { showStartupSignInWebView = false },
+        )
+    }
 
     BackHandler(enabled = !showLinkImport && router.canGoBack) { router.popBack() }
     BackHandler(enabled = showLinkImport) { linkViewModel.closeImport() }
@@ -320,6 +367,8 @@ private fun AppContent(
                                     SearchScreen(
                                         focusRequested = focusSearch,
                                         onFocusHandled = { focusSearch = false },
+                                        toggleSourceRequested = toggleSearchSource,
+                                        onToggleSourceHandled = { toggleSearchSource = false },
                                     )
                                 AppRoute.Library ->
                                     LibraryScreen(

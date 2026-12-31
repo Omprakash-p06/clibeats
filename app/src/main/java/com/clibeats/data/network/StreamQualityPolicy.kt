@@ -42,13 +42,46 @@ class StreamQualityPolicy
 
         @Volatile
         private var cachedMobile: com.clibeats.domain.model.StreamQualityChoice =
-            com.clibeats.domain.model.StreamQualityChoice.AUTO
+            com.clibeats.domain.model.StreamQualityChoice.HIGH
 
         @Volatile
         private var prefsInitialized: Boolean = false
 
+        @Volatile
+        private var observedThroughputKbps: Int? = null
+
         val isBatterySaver: Boolean
             get() = cachedBatterySaver
+
+        // Cellular plans can advertise NOT_METERED. They should still use the mobile
+        // quality preference and leave bandwidth to the current song.
+        fun canPrebuffer(): Boolean {
+            val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+            val caps = runCatching { manager.getNetworkCapabilities(manager.activeNetwork) }.getOrNull()
+            return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        }
+
+        /** Records measured streaming throughput (smoothed EMA) so Auto does not blindly trust link speed. */
+        fun recordChunkThroughput(
+            bytes: Long,
+            elapsedMs: Long,
+        ) {
+            if (bytes <= 0L || elapsedMs <= 0L) return
+            val sampleKbps = ((bytes * BITS_PER_BYTE) / elapsedMs).toInt().coerceAtLeast(1)
+            val prev = observedThroughputKbps
+            observedThroughputKbps =
+                if (prev == null) {
+                    sampleKbps
+                } else {
+                    ((prev * EMA_PREV_WEIGHT + sampleKbps * EMA_NEW_WEIGHT) / EMA_TOTAL_WEIGHT).coerceAtLeast(1)
+                }
+        }
+
+        /** Clears previous-network throughput measurements on validated network handoff. */
+        fun resetObservedThroughput() {
+            observedThroughputKbps = null
+        }
 
         init {
             scope.launch {
@@ -86,7 +119,10 @@ class StreamQualityPolicy
          * Canonical SimpleCache key for [uri] scoped to the active [StreamTier], so turning Battery Saver
          * or Low quality off never replays a cached 47 kbps stream when High quality is expected.
          */
-        fun cacheKey(uri: Uri): String {
+        fun cacheKey(
+            uri: Uri,
+            tier: StreamTier = activeTier,
+        ): String {
             val base =
                 if (uri.scheme == TrackUriResolver.SCHEME) {
                     val p = uri.getQueryParameter("p").orEmpty()
@@ -95,7 +131,7 @@ class StreamQualityPolicy
                 } else {
                     uri.toString()
                 }
-            return when (activeTier) {
+            return when (tier) {
                 StreamTier.HIGH -> base
                 StreamTier.MEDIUM -> "$base#medium"
                 StreamTier.LOW -> "$base#low"
@@ -111,7 +147,7 @@ class StreamQualityPolicy
             val manager = context.getSystemService(ConnectivityManager::class.java)
             val caps = runCatching { manager?.getNetworkCapabilities(manager.activeNetwork) }.getOrNull()
             val unmetered =
-                caps != null &&
+                caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
                     (
                         caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
@@ -127,6 +163,14 @@ class StreamQualityPolicy
                 mobile = mobile,
                 dataSaver = dataSaver,
                 downstreamKbps = caps?.linkDownstreamBandwidthKbps,
+                observedThroughputKbps = observedThroughputKbps,
             )
+        }
+
+        private companion object {
+            const val BITS_PER_BYTE = 8L
+            const val EMA_PREV_WEIGHT = 7
+            const val EMA_NEW_WEIGHT = 3
+            const val EMA_TOTAL_WEIGHT = 10
         }
     }

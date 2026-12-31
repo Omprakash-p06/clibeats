@@ -29,6 +29,17 @@ internal fun qualityPill(state: PlaybackState): String? {
     }
 }
 
+/** Codec/format label for the File Info sheet (omits bitrate since Bitrate has its own row below). */
+internal fun fileFormatLabel(state: PlaybackState): String? {
+    val codec = state.codec?.uppercase() ?: return null
+    val lossless = codec in LOSSLESS_CODECS
+    return when {
+        lossless && (state.bitDepth ?: 0) >= HI_RES_BITS -> "HI-RES LOSSLESS · $codec"
+        lossless -> "LOSSLESS · $codec"
+        else -> codec
+    }
+}
+
 private const val HI_RES_BITS = 24
 
 /** Everything known about the playing file, for the dialog behind the quality pill. */
@@ -38,8 +49,9 @@ internal fun fileInfoRows(
 ): List<Pair<String, String>> {
     val track = state.currentTrack ?: return emptyList()
     val totalSec = track.durationMs / 1000
+    val isLocal = track.providerId == "local"
     val path =
-        if (track.providerId == "local") {
+        if (isLocal) {
             (track.streamUrl ?: track.id).let { android.net.Uri.decode(it) }
         } else {
             null
@@ -50,14 +62,23 @@ internal fun fileInfoRows(
         track.album.takeIf { it.isNotBlank() }?.let { "Album" to it },
         track.durationMs.takeIf { it > 0 }?.let { "Duration" to "%d:%02d".format(totalSec / 60, totalSec % 60) },
         playingFromSource(state)?.let { "Source" to it },
-        qualityPill(state)?.let { "Format" to it },
+        fileFormatLabel(state)?.let { "Format" to it },
         state.bitrateKbps?.takeIf { it > 0 }?.let { "Bitrate" to "$it kbps" },
         state.sampleRateHz?.let { "Sample rate" to "%.1f kHz".format(java.util.Locale.US, it / 1000f) },
         state.bitDepth?.let { "Bit depth" to "$it-bit" },
-        "App output" to output.app,
+    ) + audioPipelineRows(isLocal, state.codec, output) + listOfNotNull(path?.let { "Path" to it })
+}
+
+private fun audioPipelineRows(
+    isLocal: Boolean,
+    codec: String?,
+    output: com.clibeats.playback.OutputDetails,
+): List<Pair<String, String>> {
+    val showPipeline = isLocal || codec?.uppercase() in LOSSLESS_CODECS || output.usb != null
+    if (!showPipeline) return emptyList()
+    return listOfNotNull(
+        output.app.takeIf { it != "Unknown" }?.let { "App output" to it },
         usbInfo(output.usb),
-        "Device output" to "Unknown",
-        path?.let { "Path" to it },
     )
 }
 

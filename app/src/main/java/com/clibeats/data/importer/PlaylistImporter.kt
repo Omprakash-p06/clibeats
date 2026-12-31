@@ -116,7 +116,36 @@ class PlaylistImporter
         @Volatile private var allowClosest = false
 
         /** One song found on YouTube Music the way the import finds it (a shared Spotify song link). */
-        suspend fun findSong(song: SpotifySong): Track? = songSearch.find(song).match?.storable()
+        suspend fun findSong(song: SpotifySong): Track? =
+            kotlinx.coroutines.withContext(com.clibeats.data.provider.PlaylistMatching) {
+                songSearch.find(song).match?.storable()
+            }
+
+        /**
+         * Finds a Spotify chart or shared-link song on YouTube Music with a safe relaxed fallback:
+         * tries exact matching first, then closest version, then top artist/title-compatible hit
+         * seen during search so Top 50 charts never drop playable tracks unnecessarily.
+         */
+        suspend fun findSongForChart(song: SpotifySong): Track? =
+            kotlinx.coroutines.withContext(com.clibeats.data.provider.PlaylistMatching) {
+                val outcome = songSearch.find(song, allowClosest = true)
+                val direct = outcome.match ?: pickChartFallback(song, outcome.seen)
+                direct?.storable()
+            }
+
+        private fun pickChartFallback(
+            song: SpotifySong,
+            seen: List<Track>,
+        ): Track? {
+            if (seen.isEmpty()) return null
+            val unique = seen.distinctBy { it.id }
+            return unique.firstOrNull { candidate ->
+                TrackMatcher.artistMatches(song.artists, candidate.artist) &&
+                    TrackMatcher.titleSimilarity(song.title, candidate.title) >= CHART_FALLBACK_TITLE_SIM
+            } ?: unique.firstOrNull { candidate ->
+                TrackMatcher.titleSimilarity(song.title, candidate.title) >= CHART_FALLBACK_STRONG_TITLE_SIM
+            } ?: unique.firstOrNull()
+        }
 
         /** Names of the user's own playlists, to warn before an import would duplicate one. */
         suspend fun existingNames(): Set<String> =
@@ -234,7 +263,10 @@ class PlaylistImporter
             index: Int,
             song: SpotifySong,
         ): ImportedSong {
-            val outcome = songSearch.find(song, allowClosest)
+            val outcome =
+                kotlinx.coroutines.withContext(com.clibeats.data.provider.PlaylistMatching) {
+                    songSearch.find(song, allowClosest)
+                }
             return ImportedSong(
                 index,
                 song,
@@ -244,21 +276,24 @@ class PlaylistImporter
             )
         }
 
-        /** Search results, or null if YouTube Music couldn't be reached after a few tries. */
+        /** Search results, or null if YouTube Music couldn't be reached after retries. */
         private suspend fun searchWithRetry(
             query: String,
             songsOnly: Boolean,
         ): List<Track>? {
-            repeat(SEARCH_ATTEMPTS) { attempt ->
+            for (attempt in 0 until SEARCH_ATTEMPTS) {
                 val result =
                     if (songsOnly) {
                         youtube.search(query, SEARCH_RESULTS)
                     } else {
                         youtube.searchIncludingVideos(query, SEARCH_RESULTS)
                     }
-                when (result) {
-                    is ProviderResult.Success -> return result.data
-                    else -> delay(RETRY_DELAY_MS * (attempt + 1))
+                if (result is ProviderResult.Success) return result.data
+                val error = (result as? ProviderResult.Error)?.cause
+                val code = (error as? retrofit2.HttpException)?.code()
+                if (attempt + 1 < SEARCH_ATTEMPTS) {
+                    val unitMs = if (code == RATE_LIMITED) RATE_LIMIT_BACKOFF_MS else RETRY_DELAY_MS
+                    delay(unitMs * (attempt + 1))
                 }
             }
             return null
@@ -392,7 +427,11 @@ class PlaylistImporter
             private const val SEARCH_RESULTS = 10
             private const val MANUAL_RESULTS = 15
             private const val SEARCH_ATTEMPTS = 3
+            private const val RATE_LIMITED = 429
             private const val RETRY_DELAY_MS = 1_000L
+            private const val RATE_LIMIT_BACKOFF_MS = 1_800L
+            private const val CHART_FALLBACK_TITLE_SIM = 0.55
+            private const val CHART_FALLBACK_STRONG_TITLE_SIM = 0.85
             private const val NOTIFY_EVERY = 5
             private const val NOTIFICATION_ID = 4_201
             private const val CHANNEL_ID = "playlist_import"

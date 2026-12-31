@@ -8,6 +8,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Default Internal Storage / Music scanning without forcing a file-manager popup during onboarding. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -15,16 +20,6 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Playback DND: mutes notification sounds (WhatsApp etc.) during playback while allowing calls. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
-    <uses-permission android:name="android.permission.SET_WALLPAPER" />
-
-    <queries>
-        <intent>
-            <action android:name="android.service.wallpaper.WallpaperService" />
-        </intent>
-        <intent>
-            <action android:name="android.service.wallpaper.CHANGE_LIVE_WALLPAPER" />
-        </intent>
-    </queries>
 
     <application
         android:name=".CLIBeatsApp"
@@ -96,17 +91,6 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
-
-        <service
-            android:name=".presentation.lockscreen.ArtworkWallpaper"
-            android:label="CLIBeats Album Art"
-            android:exported="true"
-            android:permission="android.permission.BIND_WALLPAPER">
-            <intent-filter>
-                <action android:name="android.service.wallpaper.WallpaperService" />
-            </intent-filter>
-            <meta-data android:name="android.service.wallpaper" android:resource="@xml/artwork_wallpaper" />
-        </service>
 
         <service
             android:name=".playback.service.PlaybackService"

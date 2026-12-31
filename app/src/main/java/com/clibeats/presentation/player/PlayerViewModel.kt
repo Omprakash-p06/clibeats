@@ -122,12 +122,12 @@ class PlayerViewModel
         val playbackState: StateFlow<PlaybackState> = playbackRepository.playbackState
 
         val animatedCoversEnabled: StateFlow<Boolean> =
-            (appPreferences?.animatedCovers ?: flowOf(true))
-                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), true)
+            (appPreferences?.animatedCovers ?: flowOf(false))
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 
         val animatedBackground: StateFlow<Boolean> =
-            (appPreferences?.animatedBackground ?: flowOf(true))
-                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), true)
+            (appPreferences?.animatedBackground ?: flowOf(false))
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 
         private val motionNeeded =
             combine(animatedCoversEnabled, animatedBackground) { cover, bg -> cover || bg }

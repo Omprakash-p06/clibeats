@@ -45,7 +45,17 @@ internal fun parseLyricsPlus(
     val origin = (root["metadata"] as? JsonObject)?.string("source")
     val type = root.string("type")
     val source = listOfNotNull("LyricsPlus", origin).joinToString(" · ")
-    val lines =
+    if (type.equals("Static", ignoreCase = true) ||
+        type.equals("Plain", ignoreCase = true) ||
+        type.equals("Unsynced", ignoreCase = true)
+    ) {
+        val plainText =
+            items.mapNotNull { (it as? JsonObject)?.string("text")?.trim() }
+                .joinToString("\n")
+                .trim()
+        return plainText.takeIf { it.isNotBlank() }?.let { Lyrics.Plain(it, source) }
+    }
+    val rawLines =
         items.mapNotNull { element ->
             val item = element as? JsonObject ?: return@mapNotNull null
             val start = item.long("time") ?: return@mapNotNull null
@@ -56,19 +66,65 @@ internal fun parseLyricsPlus(
                     if (obj.bool("isBackground")) return@mapNotNull null
                     val text = obj.string("text") ?: return@mapNotNull null
                     val at = obj.long("time") ?: return@mapNotNull null
-                    LyricWord(text, at, at + (obj.long("duration") ?: 0L))
+                    val wordDur = (obj.long("duration") ?: 0L).coerceAtLeast(0L)
+                    LyricWord(text, at.coerceAtLeast(0L), (at + wordDur).coerceAtLeast(0L))
                 }.let(::mergeSpaces)
             val text = words.joinedOr(item.string("text").orEmpty())
+            val cleanedWords =
+                if (type.equals("Line", ignoreCase = true)) {
+                    emptyList()
+                } else {
+                    normalizeLineWords(words.trimEdges(), start.coerceAtLeast(0L))
+                }
             LyricLine(
-                startMs = start,
-                endMs = start + duration,
+                startMs = start.coerceAtLeast(0L),
+                endMs = (start + duration.coerceAtLeast(0L)).coerceAtLeast(0L),
                 text = text,
-                words = if (type.equals("Line", ignoreCase = true)) emptyList() else words.trimEdges(),
+                words = cleanedWords,
                 translation = item.nestedText("translation"),
                 pronunciation = item.nestedText("transliteration"),
             )
         }
+    val lines = rescaleIfSeconds(rawLines)
     return syncedOrNull(lines, source, artist)
+}
+
+/**
+ * Some LyricsPlus upstream sources occasionally emit timestamps in seconds instead of milliseconds
+ * (e.g. 12..210 instead of 12_000..210_000), which causes synced lyrics to jump immediately to the
+ * last line after < 1 s of playback. Rescale cleanly when a multi-line song's entire timeline fits < 1 s.
+ */
+private fun rescaleIfSeconds(lines: List<LyricLine>): List<LyricLine> {
+    val nonBlank = lines.filter { it.text.isNotBlank() }
+    if (nonBlank.size < 3) return lines
+    val distinctStarts = nonBlank.map { it.startMs }.distinct().size
+    val maxStart = nonBlank.maxOf { it.startMs }
+    if (distinctStarts < 2 || maxStart !in 1L until 1_000L) return lines
+    return lines.map { line ->
+        line.copy(
+            startMs = line.startMs * 1_000L,
+            endMs = line.endMs * 1_000L,
+            words = line.words.map { w -> w.copy(startMs = w.startMs * 1_000L, endMs = w.endMs * 1_000L) },
+        )
+    }
+}
+
+private fun normalizeLineWords(
+    words: List<LyricWord>,
+    lineStartMs: Long,
+): List<LyricWord> {
+    if (words.isEmpty()) return emptyList()
+    val sorted =
+        words
+            .sortedBy { it.startMs }
+            .map { w ->
+                val start = maxOf(w.startMs, lineStartMs)
+                w.copy(startMs = start, endMs = maxOf(w.endMs, start))
+            }
+    val hasProgression =
+        sorted.zipWithNext().any { (a, b) -> b.startMs > a.startMs } ||
+            sorted.any { it.endMs > it.startMs }
+    return if (hasProgression) sorted else emptyList()
 }
 
 /**
@@ -164,14 +220,21 @@ internal fun ttmlDurationSec(ttml: String): Double? {
 /**
  * Lines in order, with credits dropped from the start (some sources open with "Song - Artist" or
  * "Writer/Writer/Writer" lines timed at 0 s), and line ends filled in where a source left them out.
+ * Downgrades static/broken all-identical-timestamp inputs to [Lyrics.Plain] so synced view never jumps
+ * straight to the last line and freezes there.
  */
 private fun syncedOrNull(
     raw: List<LyricLine>,
     source: String,
     artist: String? = null,
-): Lyrics.Synced? {
+): Lyrics? {
     val sorted = raw.sortedBy { it.startMs }.dropWhile { isCreditLine(it, artist) }
-    if (sorted.none { it.text.isNotBlank() }) return null
+    val nonBlank = sorted.filter { it.text.isNotBlank() }
+    if (nonBlank.isEmpty()) return null
+    if (nonBlank.size >= 2 && nonBlank.map { it.startMs }.distinct().size < 2) {
+        val plain = sorted.joinToString("\n") { it.text.trim() }.trim()
+        return plain.takeIf { it.isNotBlank() }?.let { Lyrics.Plain(it, source) }
+    }
     val lines =
         sorted.mapIndexed { i, line ->
             val wordsEnd = line.words.lastOrNull()?.endMs ?: 0L
@@ -186,6 +249,30 @@ private fun syncedOrNull(
             line.copy(endMs = end)
         }
     return Lyrics.Synced(lines, source)
+}
+
+/**
+ * Detects broken synced timelines that cause the player to jump straight to the end line and freeze:
+ * - Multiple lines all carrying the same timestamp (e.g. `0 ms` static lyrics).
+ * - Multi-line songs whose entire timeline ends before `1_000 ms` (unscaled seconds / corrupt stamps).
+ * - When [durationSec] is known (>= 45 s), lyrics ending in less than 25% of the track's length.
+ */
+internal fun isBrokenSyncedTiming(
+    lyrics: Lyrics.Synced,
+    durationSec: Int = 0,
+): Boolean {
+    val nonBlank = lyrics.lines.filter { it.text.isNotBlank() }
+    if (nonBlank.size < 2) return false
+    val distinctStarts = nonBlank.map { it.startMs }.distinct().size
+    if (distinctStarts < 2) return true
+    val maxStart = nonBlank.maxOf { it.startMs }
+    if (nonBlank.size >= 3 && maxStart < 1_000L) return true
+    if (durationSec >= 45 && nonBlank.size >= 4) {
+        val maxEnd = nonBlank.maxOf { maxOf(it.startMs, it.endMs) }
+        val minExpectedMs = durationSec * 1_000L / 4
+        if (maxEnd in 1L until minExpectedMs) return true
+    }
+    return false
 }
 
 /** "Ed Sheeran/Steve Mac/Johnny McDaid", "作词：…", "Lyrics by …" near the very start. */
@@ -247,14 +334,27 @@ private fun timeAttr(
     name: String,
 ): Long? = Regex("""\b$name="([^"]+)"""").find(attrs)?.groupValues?.get(1)?.let(::clockMs)
 
-/** "9.731", "1:02.345", "1:02:03.4", "12.5s" → milliseconds. */
+/** "9.731", "1:02.345", "1:02:03.4", "12.5s", "4500ms", "2m" → milliseconds. */
 internal fun clockMs(value: String): Long? {
-    val clean = value.trim().removeSuffix("s")
+    val trimmed = value.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.endsWith("ms", ignoreCase = true)) {
+        return trimmed.dropLast(2).trim().toDoubleOrNull()?.toLong()?.coerceAtLeast(0L)
+    }
+    if (':' !in trimmed) {
+        if (trimmed.endsWith("h", ignoreCase = true)) {
+            return trimmed.dropLast(1).trim().toDoubleOrNull()?.times(3_600_000.0)?.toLong()?.coerceAtLeast(0L)
+        }
+        if (trimmed.endsWith("m", ignoreCase = true)) {
+            return trimmed.dropLast(1).trim().toDoubleOrNull()?.times(60_000.0)?.toLong()?.coerceAtLeast(0L)
+        }
+    }
+    val clean = trimmed.removeSuffix("s").removeSuffix("S")
     val parts = clean.split(':')
     val seconds = parts.last().toDoubleOrNull() ?: return null
     val minutes = parts.getOrNull(parts.size - 2)?.toLongOrNull() ?: 0L
     val hours = if (parts.size >= 3) parts[parts.size - 3].toLongOrNull() ?: 0L else 0L
-    return ((hours * 3600 + minutes * 60) * 1000 + seconds * 1000).toLong()
+    return ((hours * 3600 + minutes * 60) * 1000 + seconds * 1000).toLong().coerceAtLeast(0L)
 }
 
 private fun stripTags(text: String): String = text.replace(Regex("<[^>]+>"), "")

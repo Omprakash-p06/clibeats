@@ -53,7 +53,41 @@ class SettingsViewModel
         private val storageInspector: com.clibeats.data.cache.AppStorageInspector? = null,
         private val playbackDndController: com.clibeats.playback.PlaybackDndController? = null,
         private val notices: Notices = Notices(),
+        private val youTubeAuthStore: com.clibeats.data.auth.YouTubeAuthStore? = null,
+        private val youTubeMusicProvider: com.clibeats.data.provider.YouTubeMusicProvider? = null,
+        private val homeFeedRepository: com.clibeats.data.home.HomeFeedRepository? = null,
     ) : ViewModel() {
+        val youTubeAccount: StateFlow<com.clibeats.data.auth.YouTubeAccountSession?> =
+            youTubeAuthStore?.session ?: MutableStateFlow(null)
+
+        fun onYouTubeSignedIn(session: com.clibeats.data.auth.YouTubeAccountSession) {
+            val store = youTubeAuthStore ?: return
+            if (!store.save(session)) {
+                notices.error("Sign-in session incomplete — please try again")
+                return
+            }
+            youTubeMusicProvider?.onAuthChanged()
+            homeFeedRepository?.clearDayCache()
+            notices.show("Signed in to YouTube Music")
+            viewModelScope.launch {
+                val profile = runCatching { youTubeMusicProvider?.fetchAccountProfile() }.getOrNull()
+                if (profile != null) {
+                    store.updateProfile(profile.first, profile.second, profile.third)
+                }
+            }
+        }
+
+        fun signOutYouTube() {
+            youTubeAuthStore?.clear()
+            runCatching {
+                android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                android.webkit.CookieManager.getInstance().flush()
+            }
+            youTubeMusicProvider?.onAuthChanged()
+            homeFeedRepository?.clearDayCache()
+            notices.show("Signed out of YouTube Music")
+        }
+
         private val _appStorage = MutableStateFlow<com.clibeats.data.cache.AppStorage?>(null)
 
         /** Everything the app takes on the phone (Android's App info total, split up); null until measured. */
@@ -135,17 +169,33 @@ class SettingsViewModel
             treeUri: Uri,
             songId: String? = null,
         ) {
+            runDownloadExport { manager, onProgress ->
+                manager.exportDownloadsToFolder(treeUri, songId?.let(::setOf), onProgress)
+            }
+        }
+
+        /** Copies downloaded songs (all, or [songId]) directly into `Internal Storage / Music / CLIBeats`. */
+        fun exportDownloadsToDefaultFolder(songId: String? = null) {
+            runDownloadExport(rescanLocalAfter = true) { manager, onProgress ->
+                manager.exportDownloadsToDefaultMusicFolder(songId?.let(::setOf), onProgress)
+            }
+        }
+
+        private fun runDownloadExport(
+            rescanLocalAfter: Boolean = false,
+            export: suspend (TrackDownloadManager, (String?) -> Unit) -> com.clibeats.data.download.ExportResult?,
+        ) {
             val manager = downloadManager ?: return
             if (_movingFromCache.value) return
             viewModelScope.launch {
                 _movingFromCache.value = true
                 _moveMessage.value = null
                 try {
-                    val result =
-                        manager.exportDownloadsToFolder(treeUri, songId?.let(::setOf)) { progress ->
-                            _moveMessage.value = progress
-                        }
+                    val result = export(manager) { progress -> _moveMessage.value = progress }
                     _moveMessage.value = formatExportResult(result)
+                    if (rescanLocalAfter && (result?.exportedCount ?: 0) > 0) {
+                        scanAllFolders(force = false)
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -217,6 +267,13 @@ class SettingsViewModel
 
         fun setAutomix(on: Boolean) {
             viewModelScope.launch { appPreferences.setAutomix(on) }
+        }
+
+        val queueBeforeRadio: StateFlow<Boolean> =
+            appPreferences.queueBeforeRadio.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), true)
+
+        fun setQueueBeforeRadio(beforeRadio: Boolean) {
+            viewModelScope.launch { appPreferences.setQueueBeforeRadio(beforeRadio) }
         }
 
         val playbackDnd: StateFlow<Boolean> =
@@ -425,24 +482,12 @@ class SettingsViewModel
             viewModelScope.launch { appPreferences.setWidgetOpacityPercent(opacity) }
         }
 
-        val importantFeedback = appPreferences.importantFeedback
-
-        fun setImportantFeedback(enabled: Boolean) {
-            viewModelScope.launch { appPreferences.setImportantFeedback(enabled) }
-        }
-
         fun setAnimatedCovers(on: Boolean) {
             viewModelScope.launch { appPreferences.setAnimatedCovers(on) }
         }
 
         fun setAnimatedBackground(on: Boolean) {
             viewModelScope.launch { appPreferences.setAnimatedBackground(on) }
-        }
-
-        val lockMotion = appPreferences.lockMotion
-
-        fun setLockMotion(on: Boolean) {
-            viewModelScope.launch { appPreferences.setLockMotion(on) }
         }
 
         val waveformColor: StateFlow<com.clibeats.domain.model.WaveformColor> =

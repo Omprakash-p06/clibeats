@@ -279,17 +279,17 @@ private fun SplitQueueView(
     }
 }
 
-/** `── from radio ──` above the songs autoplay added. */
+/** Divider inside Up Next (e.g. `── ∞ FROM RADIO ──` or `── ADDED TO QUEUE ──`). */
 @Suppress("FunctionNaming")
 @Composable
-private fun RadioDivider() {
+private fun QueueSectionDivider(label: String) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         HorizontalDivider(modifier = Modifier.weight(1f), color = CliBeatsTextSecondary.copy(alpha = 0.4f))
         Text(
-            text = "  ∞ FROM RADIO  ",
+            text = "  $label  ",
             style = MaterialTheme.typography.labelSmall,
             color = CliBeatsTextSecondary,
         )
@@ -301,7 +301,7 @@ private fun RadioDivider() {
  * Up Next. Drag a song's ≡ handle, or hold its cover and drag, to move it; the playing song (shown above)
  * stays put. The move is sent to the player once, when the finger lifts, so playback isn't disturbed.
  */
-@Suppress("FunctionNaming")
+@Suppress("FunctionNaming", "LongMethod")
 @Composable
 private fun ReorderableUpcomingList(
     upcoming: List<Track>,
@@ -311,8 +311,15 @@ private fun ReorderableUpcomingList(
     scrollToTopRequest: Int,
 ) {
     val radioIds by viewModel.radioTrackIds.collectAsStateWithLifecycle()
-    // The first radio song gets a "from radio" line above it: your queued songs above, suggestions below.
+    // The first radio song gets a "from radio" line above it; if user-queued songs sit after radio
+    // (Settings → Playback → Queue before radio OFF), mark where those queued songs start too.
     val firstRadio = upcoming.indexOfFirst { it.id in radioIds }
+    val firstQueuedAfterRadio =
+        if (firstRadio >= 0) {
+            (firstRadio + 1 until upcoming.size).firstOrNull { upcoming[it].id !in radioIds } ?: -1
+        } else {
+            -1
+        }
     // Swiping right: remove by default; Settings → Gestures can pick another action.
     val queueSwipe = LocalGestureSettings.current.queueSwipeRight
     val trackActions: com.clibeats.presentation.component.TrackActionsViewModel = hiltViewModel()
@@ -324,7 +331,8 @@ private fun ReorderableUpcomingList(
     ) { track, index ->
         val queueIndex = index + startIndex
         Column {
-            if (index == firstRadio) RadioDivider()
+            if (index == firstRadio) QueueSectionDivider("∞ FROM RADIO")
+            if (index == firstQueuedAfterRadio) QueueSectionDivider("ADDED TO QUEUE")
             SongTableRow(
                 trackTitle = track.title,
                 artist = track.artist,

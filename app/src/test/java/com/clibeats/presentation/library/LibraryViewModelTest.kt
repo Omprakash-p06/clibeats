@@ -96,4 +96,49 @@ class LibraryViewModelTest {
 
             verify(playbackRepository).playFrom(listOf(t2), 0, "Library")
         }
+
+    @Test
+    fun `folders mode builds folder groups and stepBack navigates FolderPlaylist to LocalPlaylistsHub to root`() =
+        runTest {
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                viewModel.uiState.collect {}
+            }
+            val local =
+                Track(
+                    id = "local:primary:Music/Chill/song.mp3",
+                    title = "Chill",
+                    artist = "Artist",
+                    album = "Album",
+                    durationMs = 180_000L,
+                    artworkUrl = null,
+                    streamUrl = null,
+                    providerId = "local",
+                )
+            fakeLocalTracksFlow.value = listOf(local)
+            viewModel.setMode(LibraryMode.FOLDERS)
+            testDispatcher.scheduler.runCurrent()
+
+            val success = viewModel.uiState.value as LibraryUiState.Success
+            assertThat(success.folders).hasSize(1)
+            assertThat(success.folders[0].path).isEqualTo("Music/Chill")
+
+            viewModel.open(OpenedGroup.FolderPlaylist("localpl:primary:Music/Chill/list.m3u8", "Music/Chill/list.m3u8"))
+            assertThat(viewModel.stepBack()).isTrue()
+            assertThat(viewModel.opened.value).isEqualTo(OpenedGroup.LocalPlaylistsHub)
+            assertThat(viewModel.stepBack()).isTrue()
+            assertThat(viewModel.opened.value).isNull()
+            assertThat(viewModel.stepBack()).isFalse()
+
+            viewModel.open(
+                OpenedGroup.FolderPlaylist("localpl:primary:Music/Chill/list.m3u8", "Music/Chill", fromHub = false),
+            )
+            assertThat(viewModel.stepBack()).isTrue()
+            assertThat(viewModel.opened.value).isEqualTo(OpenedGroup.Folder("Music/Chill"))
+            assertThat(viewModel.stepBack()).isTrue()
+            assertThat(viewModel.opened.value).isNull()
+            assertThat(viewModel.trackSort.value).isEqualTo(TrackSort.RECENT)
+            assertThat(GroupSort.entries)
+                .containsExactly(GroupSort.RECENT, GroupSort.A_TO_Z, GroupSort.MOST_PLAYED, GroupSort.MOST_SONGS)
+                .inOrder()
+        }
 }

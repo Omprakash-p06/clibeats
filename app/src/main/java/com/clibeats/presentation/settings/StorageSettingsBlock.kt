@@ -73,10 +73,11 @@ internal fun formatMb(mb: Int): String =
 
 private fun trimZeros(number: String): String = if ('.' in number) number.trimEnd('0').trimEnd('.') else number
 
-/** State + actions for exporting downloaded songs to a folder the user picks. */
+/** State + actions for exporting downloaded songs to Music/CLIBeats or a picked folder. */
 internal class MoveFromCacheUi(
     val isMoving: Boolean = false,
     val message: String? = null,
+    val onMoveAllDefault: () -> Unit = {},
     val onMoveAll: () -> Unit = {},
     val onMoveSingle: (String) -> Unit = {},
 )
@@ -133,7 +134,7 @@ internal fun StorageSettingsBlock(
         SettingsPanel(label = "Can be cleared") {
             CacheRow(
                 label = "Songs cache",
-                hint = "Replays use no data.",
+                hint = "Cached portions play without downloading again.",
                 usedBytes = cacheUsage.songBytes,
                 options = AppPreferences.SONG_CACHE_OPTIONS_MB,
                 selectedMb = songCacheMb,
@@ -172,7 +173,7 @@ internal fun StorageSettingsBlock(
                 SizeLine(
                     title = "Temporary files",
                     value = formatSize(tempFiles),
-                    hint = "Leftovers of exports and shares.",
+                    hint = "Cached playlists, exports and shares.",
                     action = "Clear",
                     actionColor = MaterialTheme.colorScheme.error,
                     actionDescription = "Clear temporary files",
@@ -283,8 +284,8 @@ internal fun DownloadsSettingsBlock(
             Text(text = formatSize(downloadedBytes), style = MaterialTheme.typography.headlineSmall, color = accent)
             Text(
                 text =
-                    "Saved for offline in the best quality YouTube Music has, with their covers and lyrics. " +
-                        "Export copies them to a folder and keeps them downloaded here.",
+                    "Saved privately inside app storage (files/downloads/) with covers and lyrics — " +
+                        "clearing cache never removes downloads. Export copies them to any folder.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -294,6 +295,20 @@ internal fun DownloadsSettingsBlock(
                 color = accent,
             )
             if (downloadedItems.isNotEmpty()) {
+                TuiButton(
+                    text = if (moveCache.isMoving) "EXPORTING..." else "EXPORT TO MUSIC/CLIBEATS",
+                    enabled = !moveCache.isMoving,
+                    onClick = moveCache.onMoveAllDefault,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "Export downloaded songs to Music/CLIBeats" },
+                )
+                Text(
+                    text = "Default: Internal Storage / Music / CLIBeats",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 TuiButton(
                     text = if (moveCache.isMoving) "EXPORTING..." else "EXPORT TO FOLDER",
                     enabled = !moveCache.isMoving,

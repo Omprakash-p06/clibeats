@@ -37,4 +37,12 @@ class PlaylistSearchTest {
         assertThat(filterSongs(songs, "night synth").map { it.id }).containsExactly("2")
         assertThat(filterSongs(songs, "night kannada")).isEmpty()
     }
+
+    @Test
+    fun `matches hyphenated titles like Nod-Krai with hyphen, space, or joined`() {
+        val hyphenated = listOf(track("n1", "Nod-Krai", artist = "HOYO-MiX"))
+        assertThat(filterSongs(hyphenated, "Nod-Krai").map { it.id }).containsExactly("n1")
+        assertThat(filterSongs(hyphenated, "Nod Krai").map { it.id }).containsExactly("n1")
+        assertThat(filterSongs(hyphenated, "NodKrai").map { it.id }).containsExactly("n1")
+    }
 }

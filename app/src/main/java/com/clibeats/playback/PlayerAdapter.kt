@@ -16,10 +16,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import com.clibeats.data.local.dao.DownloadedTrackDao
+import com.clibeats.data.network.NetworkMonitor
 import com.clibeats.domain.model.PlaybackState
 import com.clibeats.domain.model.RepeatMode
 import com.clibeats.domain.model.Track
-import com.clibeats.playback.lockscreen.LockPlaybackSnapshot
 import com.clibeats.playback.service.PlaybackService
 import com.clibeats.util.DiagnosticLogger
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -42,6 +43,7 @@ import javax.inject.Singleton
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Singleton
 class PlayerAdapter
+    @Suppress("LongParameterList")
     @Inject
     constructor(
         private val player: ExoPlayer,
@@ -51,6 +53,7 @@ class PlayerAdapter
         private val downloadedTrackDao: dagger.Lazy<DownloadedTrackDao>? = null,
         private val precision: PrecisionController? = null,
         private val pcmEqualizer: PcmEqualizer? = null,
+        private val networkMonitor: NetworkMonitor? = null,
     ) {
         private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
         private val queueController = QueueController()
@@ -80,12 +83,6 @@ class PlayerAdapter
                 ),
             )
         val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
-
-        private val _lockPlaybackSnapshot = MutableStateFlow(LockPlaybackSnapshot())
-        val lockPlaybackSnapshot: StateFlow<LockPlaybackSnapshot> = _lockPlaybackSnapshot.asStateFlow()
-
-        private val _deliberatePlayEvents = MutableSharedFlow<Unit>(extraBufferCapacity = MESSAGE_BUFFER)
-        val deliberatePlayEvents: SharedFlow<Unit> = _deliberatePlayEvents
 
         private val _volume = MutableStateFlow(player.volume)
         val volume: StateFlow<Float> = _volume.asStateFlow()
@@ -136,7 +133,11 @@ class PlayerAdapter
         private var retriedMediaId: String? = null
         private var retryAttemptCount = 0
         private var failedMediaId: String? = null
-        private val recovery = StreamRecovery(player, scope, streamResolver, queueController)
+        private var seekGeneration = 0
+        private var stallRecoveriesForItem = 0
+        private var bufferingStartedAtMs = 0L
+        private var stallWatchdogJob: Job? = null
+        private val recovery = StreamRecovery(player, scope, streamResolver, queueController) { seekGeneration }
         private var tickerJob: Job? = null
 
         /** Song id -> downloaded file path, kept in step with the downloads table. */
@@ -157,6 +158,7 @@ class PlayerAdapter
         init {
             registerScreenReceiver()
             watchDownloads()
+            watchNetworkHandoffs()
             player.addListener(
                 object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -172,9 +174,17 @@ class PlayerAdapter
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_READY) {
+                            cancelStallWatchdog()
                             recovery.cancel()
+                            retriedMediaId = null
+                            retryAttemptCount = 0
                             failedMediaId = null
+                            stallRecoveriesForItem = 0
                             DiagnosticLogger.logMediaReady("player")
+                        } else if (playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
+                            armStallWatchdog()
+                        } else {
+                            cancelStallWatchdog()
                         }
                         if (playbackState == Player.STATE_ENDED) sleepTimer.setPauseAtEndOfTrack(false)
                         updateState()
@@ -184,7 +194,12 @@ class PlayerAdapter
                         playWhenReady: Boolean,
                         reason: Int,
                     ) {
-                        if (!playWhenReady) recovery.cancel()
+                        if (!playWhenReady) {
+                            cancelStallWatchdog()
+                            recovery.cancel()
+                        } else if (player.playbackState == Player.STATE_BUFFERING) {
+                            armStallWatchdog()
+                        }
                         updateState()
                         if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                             sleepTimer.setPauseAtEndOfTrack(false)
@@ -196,13 +211,14 @@ class PlayerAdapter
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
+                        cancelStallWatchdog()
                         recovery.record(error, retryAttemptCount)
                         if (precision?.fallback(error) == true) {
                             player.prepare()
                             return
                         }
                         if (retryAfterStreamError(error)) return
-                        reportPlaybackFailure()
+                        reportPlaybackFailure(error)
                         updateState()
                     }
 
@@ -214,10 +230,12 @@ class PlayerAdapter
                     ) {
                         val sameRecoveryItem = mediaItem?.mediaId != null && mediaItem.mediaId == retriedMediaId
                         if (!sameRecoveryItem) {
+                            cancelStallWatchdog()
                             recovery.cancel()
                             retriedMediaId = null
                             retryAttemptCount = 0
                             failedMediaId = null
+                            stallRecoveriesForItem = 0
                         }
                         updateWakeMode()
                         updateState()
@@ -337,8 +355,9 @@ class PlayerAdapter
             }
 
         fun playTrack(track: Track) {
-            _deliberatePlayEvents.tryEmit(Unit)
-            streamResolver.cancelPrebuffer(track.id)
+            cancelStallWatchdog()
+            recovery.cancel()
+            streamResolver.cancelAllPrebuffers()
             queueExecutor.playTrack(track)
         }
 
@@ -347,12 +366,16 @@ class PlayerAdapter
             startIndex: Int = 0,
             source: String? = null,
         ) {
-            _deliberatePlayEvents.tryEmit(Unit)
-            tracks.getOrNull(startIndex)?.let { streamResolver.cancelPrebuffer(it.id) }
+            cancelStallWatchdog()
+            recovery.cancel()
+            streamResolver.cancelAllPrebuffers()
             queueExecutor.setQueue(tracks, startIndex, source)
         }
 
-        fun addToQueue(track: Track) = queueExecutor.addToQueue(track)
+        fun addToQueue(
+            track: Track,
+            beforeRadio: Boolean = true,
+        ) = queueExecutor.addToQueue(track, beforeRadio)
 
         /** Autoplay's related songs: queued at the end and remembered as the radio. */
         fun addAutoplayTracks(tracks: List<Track>) = queueExecutor.addAutoplayTracks(tracks)
@@ -389,61 +412,96 @@ class PlayerAdapter
         }
 
         fun play() {
-            _deliberatePlayEvents.tryEmit(Unit)
+            cancelStallWatchdog()
             recovery.cancel()
             if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
+            val index = player.currentMediaItemIndex
+            val track = queueController.getOrNull(index)
             if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
-                val track = queueController.getOrNull(player.currentMediaItemIndex)
+                retryAttemptCount = 0
+                stallRecoveriesForItem = 0
                 if (track != null && failedMediaId == track.id && track.providerId != "local") {
                     failedMediaId = null
-                    streamResolver.invalidate(track.providerId, track.id)
-                    recovery.rememberTimeout(track)
+                    recovery.retryConnectionAtCurrentPosition(track, index, evictCache = true)
+                    startPlaybackService()
+                    player.play()
+                    return
                 }
                 player.prepare()
+            } else if (isStalledWhileBuffering(track)) {
+                // Tapping Play while visibly stalled in STATE_BUFFERING forces a clean recovery at current position.
+                stallRecoveriesForItem = 0
+                recovery.recoverAtCurrentPosition(track!!, index, reason = "manual_play_while_buffering")
+                return
             }
             if (player.mediaItemCount > 0) startPlaybackService()
             player.play()
         }
 
+        private fun isStalledWhileBuffering(track: Track?): Boolean {
+            val remoteBuffering =
+                player.playbackState == Player.STATE_BUFFERING &&
+                    player.playWhenReady &&
+                    track != null &&
+                    track.providerId != "local"
+            val stalledLongEnough =
+                bufferingStartedAtMs > 0L &&
+                    System.currentTimeMillis() - bufferingStartedAtMs >= MANUAL_UNSTUCK_THRESHOLD_MS
+            return remoteBuffering && stalledLongEnough
+        }
+
         fun pause() {
+            cancelStallWatchdog()
             recovery.cancel()
             player.pause()
         }
 
-        fun seekTo(positionMs: Long) = player.seekTo(positionMs)
-
-        fun skipToIndex(index: Int) {
-            _deliberatePlayEvents.tryEmit(Unit)
-            queueExecutor.skipToIndex(index)
+        fun seekTo(positionMs: Long) {
+            val clamped = positionMs.coerceAtLeast(0L)
+            val index = player.currentMediaItemIndex
+            val track = queueController.getOrNull(index)
+            seekGeneration++
+            cancelStallWatchdog()
+            recovery.cancel()
+            streamResolver.cancelAllPrebuffers()
+            DiagnosticLogger.logStreamSeek(
+                posMs = player.currentPosition.coerceAtLeast(0L),
+                targetMs = clamped,
+                bufMs = player.bufferedPosition.coerceAtLeast(0L),
+                reason = if (player.playbackState == Player.STATE_IDLE) "seek_from_idle" else "user_seek",
+            )
+            player.seekTo(clamped)
+            if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0 && track != null) {
+                retryAttemptCount = 0
+                stallRecoveriesForItem = 0
+                if (failedMediaId == track.id && track.providerId != "local") {
+                    failedMediaId = null
+                    recovery.retryConnectionAtCurrentPosition(track, index, evictCache = false)
+                    return
+                }
+                player.prepare()
+            } else if (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
+                armStallWatchdog()
+            }
         }
 
-        fun skipToNext() {
-            _deliberatePlayEvents.tryEmit(Unit)
-            queueExecutor.skipToNext()
-        }
+        fun skipToIndex(index: Int) = queueExecutor.skipToIndex(index)
+
+        fun skipToNext() = queueExecutor.skipToNext()
 
         fun nextTrack(): Track? = queueController.getOrNull(player.nextMediaItemIndex)
 
         fun previousTrack(): Track? = queueController.getOrNull(player.previousMediaItemIndex)
 
-        fun playForward(track: Track) {
-            _deliberatePlayEvents.tryEmit(Unit)
-            queueExecutor.playForward(track)
-        }
+        fun playForward(track: Track) = queueExecutor.playForward(track)
 
-        fun skipToPrevious() {
-            _deliberatePlayEvents.tryEmit(Unit)
-            queueExecutor.skipToPrevious()
-        }
+        fun skipToPrevious() = queueExecutor.skipToPrevious()
 
         fun currentPositionMs(): Long = player.currentPosition.coerceAtLeast(0L)
 
         fun currentIndex(): Int = if (queueController.isEmpty()) -1 else player.currentMediaItemIndex
 
-        fun playBeforeCurrent(track: Track) {
-            _deliberatePlayEvents.tryEmit(Unit)
-            queueExecutor.playBeforeCurrent(track)
-        }
+        fun playBeforeCurrent(track: Track) = queueExecutor.playBeforeCurrent(track)
 
         fun setRepeatMode(mode: RepeatMode) {
             player.repeatMode =
@@ -492,29 +550,126 @@ class PlayerAdapter
         private fun updateState() {
             val state = PlayerMediaBridge.buildPlaybackState(player, queueController, formatResolver)
             _playbackState.value = state
-            val playerState = player.playbackState
-            val suppression = player.playbackSuppressionReason
-            _lockPlaybackSnapshot.value =
-                LockPlaybackSnapshot(
-                    trackId = state.currentTrack?.id,
-                    artworkUrl = state.currentTrack?.artworkUrl,
-                    isPlaying = state.isPlaying,
-                    bufferingToPlay = state.bufferingToPlay,
-                    transientInterruption =
-                        suppression == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS,
-                    isEndedOrStopped = playerState == Player.STATE_ENDED || playerState == Player.STATE_IDLE,
-                    hasActiveTrack = state.currentTrack != null && player.mediaItemCount > 0,
-                )
         }
 
-        private fun reportPlaybackFailure() {
+        private fun reportPlaybackFailure(error: PlaybackException? = null) {
             val track = queueController.getOrNull(player.currentMediaItemIndex)
+            val botCheckMessage = PlayerMediaBridge.botCheckFailureMessage(error)
+            if (botCheckMessage != null) {
+                retryAttemptCount = 0
+                failedMediaId = track?.id
+                _messages.tryEmit(botCheckMessage)
+                return
+            }
             if (recovery.defer(track)) return
             val title = track?.title ?: "this song"
             // Stay on the current song instead of skipping away to a different track; allow immediate retry on tap.
             retryAttemptCount = 0
             failedMediaId = track?.id
             _messages.tryEmit("Couldn't play \"$title\" — tap play to retry")
+        }
+
+        private fun watchNetworkHandoffs() {
+            val connections = networkMonitor?.connections ?: return
+            scope.launch {
+                connections.drop(1).collect { generation ->
+                    onValidatedNetworkChanged(generation)
+                }
+            }
+        }
+
+        /**
+         * Event-driven recovery on validated network transition (e.g. poor mobile -> Wi-Fi):
+         * resets exhausted retry budgets and immediately recovers failed or stalled playback at
+         * the exact current/seek position while leaving healthy playing or paused playback untouched.
+         */
+        internal fun onValidatedNetworkChanged(generation: Long) {
+            retryAttemptCount = 0
+            stallRecoveriesForItem = 0
+            recovery.resetBudget()
+            val index = player.currentMediaItemIndex
+            val track = queueController.getOrNull(index) ?: return
+            if (track.providerId == "local" || !player.playWhenReady) return
+            val failed = player.playbackState == Player.STATE_IDLE && (failedMediaId == track.id || recovery.isPending)
+            val stalled =
+                player.playbackState == Player.STATE_BUFFERING &&
+                    !PlayerMediaBridge.isLocalMediaItem(player.currentMediaItem)
+            if (failed || stalled) {
+                failedMediaId = null
+                retriedMediaId = track.id
+                recovery.recoverAtCurrentPosition(track, index, reason = "network_handoff:$generation")
+            }
+        }
+
+        private fun armStallWatchdog(preserveStartTime: Boolean = false) {
+            val previousStart = if (preserveStartTime) bufferingStartedAtMs else 0L
+            cancelStallWatchdog()
+            val index = player.currentMediaItemIndex
+            val track = queueController.getOrNull(index) ?: return
+            if (track.providerId == "local" || PlayerMediaBridge.isLocalMediaItem(player.currentMediaItem)) return
+            bufferingStartedAtMs = if (previousStart > 0L) previousStart else System.currentTimeMillis()
+            val startBuf = player.bufferedPosition
+            val startPos = player.currentPosition
+            val expectedItem = player.currentMediaItem
+            val expectedSeekGen = seekGeneration
+            stallWatchdogJob =
+                scope.launch {
+                    delay(STALL_WATCHDOG_MS)
+                    if (!isSameBufferingLoad(expectedItem, index, expectedSeekGen)) return@launch
+                    handleBufferingWatchdogTick(track, index, startPos, startBuf)
+                }
+        }
+
+        private fun isSameBufferingLoad(
+            expectedItem: MediaItem?,
+            expectedIndex: Int,
+            expectedSeekGen: Int,
+        ): Boolean =
+            player.playWhenReady &&
+                player.playbackState == Player.STATE_BUFFERING &&
+                player.currentMediaItem == expectedItem &&
+                player.currentMediaItemIndex == expectedIndex &&
+                expectedSeekGen == seekGeneration
+
+        private fun handleBufferingWatchdogTick(
+            track: Track,
+            index: Int,
+            startPos: Long,
+            startBuf: Long,
+        ) {
+            if (player.bufferedPosition > startBuf || player.currentPosition != startPos) {
+                armStallWatchdog(preserveStartTime = false)
+                return
+            }
+            if (shouldWaitForActiveResolve(track.id, startPos, startBuf)) {
+                armStallWatchdog(preserveStartTime = true)
+                return
+            }
+            if (stallRecoveriesForItem >= MAX_STALL_RECOVERIES) {
+                player.stop()
+                reportPlaybackFailure()
+                updateState()
+                return
+            }
+            stallRecoveriesForItem++
+            retriedMediaId = track.id
+            recovery.recoverAtCurrentPosition(track, index, reason = "buffering_stall_$stallRecoveriesForItem")
+        }
+
+        private fun shouldWaitForActiveResolve(
+            trackId: String,
+            startPos: Long,
+            startBuf: Long,
+        ): Boolean {
+            if (startPos != 0L || startBuf != 0L) return false
+            val waitedMs = System.currentTimeMillis() - bufferingStartedAtMs
+            return streamResolver.isResolving(trackId) && waitedMs < MAX_INITIAL_RESOLVE_WAIT_MS
+        }
+
+        private fun cancelStallWatchdog() {
+            stallWatchdogJob?.cancel()
+            stallWatchdogJob = null
+            bufferingStartedAtMs = 0L
         }
 
         private fun retryAfterStreamError(error: PlaybackException): Boolean =
@@ -533,8 +688,8 @@ class PlayerAdapter
                 if (track.providerId == "local") {
                     recovery.rescue(track, index, ::reportPlaybackFailure)
                 } else if (retryAttemptCount == 1 && PlayerMediaBridge.isConnectionError(error)) {
-                    recovery.rememberTimeout(track)
-                    player.prepare()
+                    // Sequential invalidation before prepare; preserve valid cached spans on first transient error.
+                    recovery.retryConnectionAtCurrentPosition(track, index, evictCache = false)
                 } else if (retryAttemptCount == 1) {
                     recovery.retryFormat(track, index, error, retryAttemptCount)
                 } else {
@@ -557,6 +712,10 @@ class PlayerAdapter
             private const val FULLY_BUFFERED_PCT = 99
             private const val MESSAGE_BUFFER = 4
             private const val MAX_TRACK_RETRIES = 3
+            private const val MAX_STALL_RECOVERIES = 2
+            private const val STALL_WATCHDOG_MS = 12_000L
+            private const val MAX_INITIAL_RESOLVE_WAIT_MS = 24_000L
+            private const val MANUAL_UNSTUCK_THRESHOLD_MS = 3_000L
 
             fun codecLabel(mime: String): String = TrackFormatResolver.codecLabel(mime)
 

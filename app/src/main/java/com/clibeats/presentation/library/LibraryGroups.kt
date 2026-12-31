@@ -10,6 +10,34 @@ import com.clibeats.domain.model.Track
  * shows under every artist on it and an artist's count covers all their songs, solo or not.
  */
 
+/** Sorts [tracks] according to [sort]: Recent uses the latest of play time or file modification time. */
+internal fun sortTracks(
+    tracks: List<Track>,
+    sort: TrackSort,
+    playCounts: Map<String, Int> = emptyMap(),
+    lastPlayed: Map<String, Long> = emptyMap(),
+): List<Track> {
+    val byTitle = compareBy<Track> { it.title.lowercase() }.thenBy { it.artist.lowercase() }
+    return when (sort) {
+        TrackSort.RECENT ->
+            tracks.sortedWith(
+                compareByDescending<Track> { maxOf(lastPlayed[it.id] ?: 0L, it.addedAt) }
+                    .then(byTitle),
+            )
+        TrackSort.A_TO_Z -> tracks.sortedWith(byTitle)
+        TrackSort.ARTIST ->
+            tracks.sortedWith(
+                compareBy<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() },
+            )
+        TrackSort.MOST_PLAYED ->
+            tracks.sortedWith(
+                compareByDescending<Track> { playCounts[it.id] ?: 0 }
+                    .thenByDescending { lastPlayed[it.id] ?: 0L }
+                    .then(byTitle),
+            )
+    }
+}
+
 /** Splits a credit like "A, B & C feat. D" into its artists, in order, without repeats. */
 internal fun splitArtists(credit: String): List<String> {
     val names =

@@ -11,6 +11,7 @@ import com.clibeats.data.home.LocalHomeRepository
 import com.clibeats.data.home.LocalSetup
 import com.clibeats.data.network.NetworkMonitor
 import com.clibeats.data.preferences.AppPreferences
+import com.clibeats.domain.model.ExploreSection
 import com.clibeats.domain.model.HomeFeed
 import com.clibeats.domain.model.HomeItem
 import com.clibeats.domain.model.HomeMood
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -38,7 +40,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-private const val RECENT_SHOWN = 4
+private const val RECENT_MAX_SHOWN = 6
 private const val LOCAL_ID = "local"
 private const val YOUTUBE_ID = "youtube_music"
 
@@ -68,13 +70,14 @@ class HomeViewModel
         private val providerRegistry: ProviderRegistry,
         private val appPreferences: AppPreferences,
         private val networkMonitor: NetworkMonitor,
-        private val streamResolver: StreamResolver? = null,
+        @Suppress("UnusedPrivateProperty") private val streamResolver: StreamResolver? = null,
         private val historyRepository: HistoryRepository? = null,
         private val playbackRepository: PlaybackRepository? = null,
         private val homeFeedRepository: HomeFeedRepository? = null,
         private val playlistRepository: PlaylistRepository? = null,
         private val localHomeRepository: LocalHomeRepository? = null,
         private val notices: Notices = Notices(),
+        private val authStore: com.clibeats.data.auth.YouTubeAuthStore? = null,
     ) : ViewModel() {
         private val coordinator =
             HomeFeedCoordinator(
@@ -83,6 +86,7 @@ class HomeViewModel
                 streamResolver = streamResolver,
                 homeFeedRepository = homeFeedRepository,
                 localHomeRepository = localHomeRepository,
+                historyRepository = historyRepository,
             )
 
         val providers: List<MusicProvider> = providerRegistry.providers
@@ -98,7 +102,7 @@ class HomeViewModel
             (
                 historyRepository?.let { history ->
                     appPreferences.homeRecentsClearedAt.flatMapLatest { since ->
-                        history.getRecentlyPlayedTracksSince(since, RECENT_SHOWN)
+                        history.getRecentlyPlayedTracksSince(since, RECENT_MAX_SHOWN)
                     }
                 } ?: flowOf(emptyList())
             ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
@@ -116,10 +120,24 @@ class HomeViewModel
         val uiState: StateFlow<HomeUiState> = coordinator.uiState
         val isRefreshing: StateFlow<Boolean> = coordinator.isRefreshing
         val feed: StateFlow<FeedState?> = coordinator.feed
+        val explore: StateFlow<ExploreSection> = coordinator.explore
         val selectedMood: StateFlow<HomeMood?> = coordinator.selectedMood
         val moods: StateFlow<List<HomeMood>> = coordinator.moods
         val local: StateFlow<LocalHome?> = coordinator.local
         val opened: StateFlow<OpenedCollection?> = coordinator.opened
+
+        private val _chartsHubOpen = MutableStateFlow(false)
+        val chartsHubOpen: StateFlow<Boolean> = _chartsHubOpen.asStateFlow()
+
+        val isSignedIn: Boolean get() = homeFeedRepository?.isSignedIn == true
+
+        fun openChartsHub() {
+            _chartsHubOpen.value = true
+        }
+
+        fun closeChartsHub() {
+            _chartsHubOpen.value = false
+        }
 
         private val _languages = MutableStateFlow<Set<HomeLanguage>>(emptySet())
         val languages: StateFlow<Set<HomeLanguage>> = _languages.asStateFlow()
@@ -140,6 +158,7 @@ class HomeViewModel
 
         fun setActiveProvider(id: String) {
             if (id != LOCAL_ID) lastOnlineProviderId = id
+            _chartsHubOpen.value = false
             viewModelScope.launch { appPreferences.setActiveProviderId(id) }
         }
 
@@ -250,11 +269,12 @@ class HomeViewModel
         }
 
         init {
-            if (streamResolver != null && historyRepository != null) {
+            authStore?.let { store ->
                 viewModelScope.launch {
-                    recentlyPlayed.collect { recent ->
-                        if (recent.isNotEmpty()) {
-                            streamResolver.warmTracks(recent, RECENT_SHOWN)
+                    store.session.drop(1).collect {
+                        coordinator.invalidateCacheForAuthChange()
+                        if (shownProviderId == YOUTUBE_ID && homeFeedRepository != null) {
+                            coordinator.showFeed(viewModelScope, _languages.value, force = true)
                         }
                     }
                 }
@@ -262,7 +282,30 @@ class HomeViewModel
             localHomeRepository?.let { repo ->
                 viewModelScope.launch {
                     repo.onlineClears.drop(1).collect {
-                        coordinator.rebuildYourRows(applyToVisible = shownProviderId == YOUTUBE_ID)
+                        coordinator.rebuildYourRows(viewModelScope, applyToVisible = shownProviderId == YOUTUBE_ID)
+                    }
+                }
+            }
+            historyRepository?.let { history ->
+                viewModelScope.launch {
+                    history.getRecentlyPlayedTracksSince(0L, 1)
+                        .map { tracks -> tracks.firstOrNull { it.providerId != LOCAL_ID }?.id }
+                        .distinctUntilChanged()
+                        .drop(1)
+                        .collect { latestOnlineId ->
+                            if (latestOnlineId != null && shownProviderId == YOUTUBE_ID) {
+                                coordinator.refreshExploreForLatestPlay(viewModelScope, _languages.value)
+                            }
+                        }
+                }
+            }
+            val connections: kotlinx.coroutines.flow.Flow<Long>? = networkMonitor.connections
+            if (connections != null) {
+                viewModelScope.launch {
+                    connections.drop(1).collect {
+                        if (shownProviderId == YOUTUBE_ID) {
+                            coordinator.recoverIfIncomplete(viewModelScope, _languages.value)
+                        }
                     }
                 }
             }

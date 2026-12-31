@@ -173,7 +173,11 @@ fun PlaylistDetailView(
     val onSort: (SongSort) -> Unit = { sort ->
         lastSort = sort
         sortCount++
-        if (onReorder != null) onReorder(sortSongs(tracks, sort)) else viewSort = sort
+        when {
+            onReorder != null -> onReorder(sortSongs(tracks, sort))
+            sort == SongSort.DEFAULT -> viewSort = null
+            else -> viewSort = sort
+        }
     }
     LaunchedEffect(sortCount, viewSort, query) { if (sortCount > 0 || searching) fixedListState.scrollToItem(0) }
 
@@ -187,8 +191,8 @@ fun PlaylistDetailView(
     var reordering by remember(title) { mutableStateOf(false) }
     if (!canReorder) reordering = false
     BackHandler(enabled = reordering && !selecting) { reordering = false }
-    // Selecting: a sideways swipe (e.g. over the action bar) must not flip to the next tab.
-    LockTabSwipe(selecting)
+    // While a playlist is open, lock outer tab paging so right-swiping songs to queue isn't stolen.
+    LockTabSwipe(true)
     val selectedTracks = ordered.filter { it.id in selectedIds }
     var confirmRemove by remember { mutableStateOf(false) }
 
@@ -198,7 +202,8 @@ fun PlaylistDetailView(
 
     // A tap plays the whole (sorted) list from that song, also when the search narrowed what's shown.
     fun play(track: Track) {
-        val at = ordered.indexOfFirst { it.id == track.id }
+        val exact = ordered.indexOfFirst { it === track }
+        val at = if (exact >= 0) exact else ordered.indexOfFirst { it.id == track.id }
         if (at >= 0) onTrackClick(ordered, at)
     }
 
@@ -256,6 +261,7 @@ fun PlaylistDetailView(
                 onChangeCoverClick = onChangeCoverClick,
                 onSort = if (tracks.size > 1) onSort else null,
                 currentSort = lastSort,
+                showDefaultSort = onReorder == null,
                 rowView = rowView,
                 onCycleView =
                     if (tracks.isNotEmpty()) {
@@ -405,24 +411,35 @@ fun PlaylistDetailView(
     }
 }
 
-/** Songs whose title, artist or album contains every word of [query] (case and accents ignored). */
+/**
+ * Songs whose title, artist or album matches [query] (case, accents, hyphens, apostrophes,
+ * and compact forms like "NodKrai" -> "Nod-Krai" handled consistently with local search).
+ */
 internal fun filterSongs(
     tracks: List<Track>,
     query: String,
 ): List<Track> {
-    val words = fold(query).split(' ').filter { it.isNotBlank() }
-    if (words.isEmpty()) return tracks
+    val needle = com.clibeats.domain.search.LocalTrackMatcher.normalize(query)
+    if (needle.isEmpty()) return tracks
+    val compactNeedle = com.clibeats.domain.search.LocalTrackMatcher.compact(needle)
+    val words = needle.split(' ').filter { it.isNotEmpty() }
     return tracks.filter { track ->
-        val haystack = fold("${track.title} ${track.artist} ${track.album}")
-        words.all { it in haystack }
+        val normTitle = com.clibeats.domain.search.LocalTrackMatcher.normalize(track.title)
+        val normArtist = com.clibeats.domain.search.LocalTrackMatcher.normalize(track.artist)
+        val normAlbum = com.clibeats.domain.search.LocalTrackMatcher.normalize(track.album)
+        val haystack = "$normTitle $normArtist $normAlbum"
+        if (words.all { it in haystack }) return@filter true
+        if (compactNeedle.length >= 2) {
+            val compactHaystack =
+                com.clibeats.domain.search.LocalTrackMatcher.compact(normTitle) +
+                    com.clibeats.domain.search.LocalTrackMatcher.compact(normArtist) +
+                    com.clibeats.domain.search.LocalTrackMatcher.compact(normAlbum)
+            compactNeedle in compactHaystack
+        } else {
+            false
+        }
     }
 }
-
-private fun fold(text: String): String =
-    java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
-        .replace(COMBINING_MARKS, "")
-
-private val COMBINING_MARKS = Regex("\\p{Mn}+")
 
 @Composable
 private fun PlaylistSearchField(
@@ -466,6 +483,7 @@ private fun DetailHeader(
     onChangeCoverClick: (() -> Unit)?,
     onSort: ((SongSort) -> Unit)?,
     currentSort: SongSort? = null,
+    showDefaultSort: Boolean = true,
     rowView: SongRowView = SongRowView.DETAILS,
     onCycleView: (() -> Unit)? = null,
 ) {
@@ -529,7 +547,7 @@ private fun DetailHeader(
                 )
             }
         }
-        onSort?.let { SortButton(current = currentSort, onSort = it) }
+        onSort?.let { SortButton(current = currentSort, showDefaultOption = showDefaultSort, onSort = it) }
         if (onChangeCoverClick != null) {
             IconButton(onClick = onChangeCoverClick) {
                 Icon(

@@ -203,6 +203,38 @@ class RadioAutoplayTest {
             verify(playerAdapter, never()).addAutoplayTracks(any())
         }
 
+    @Test
+    fun `radio deduplicates prefixed ids against bare history ids and paces artists`() {
+        val t1 = testTrack("youtube_music:abc").copy(title = "Blinding Lights", artist = "The Weeknd")
+        val t2 = testTrack("youtube_music:def").copy(title = "Starboy", artist = "The Weeknd")
+        val t3 = testTrack("youtube_music:ghi").copy(title = "STAY", artist = "The Kid LAROI")
+        assertThat(RadioAutoplayCoordinator.rawIdOf(t1)).isEqualTo("abc")
+
+        val paced = RadioAutoplayCoordinator.paceByArtist(listOf(t1, t2, t3), initialArtist = "the weeknd")
+        assertThat(paced.map { it.id })
+            .containsExactly("youtube_music:ghi", "youtube_music:abc", "youtube_music:def")
+            .inOrder()
+    }
+
+    @Test
+    fun `signed-in taste boost promotes liked artists while preserving top 2 matches`() {
+        val tracks =
+            listOf(
+                testTrack("1").copy(artist = "Seed Artist"),
+                testTrack("2").copy(artist = "Related Artist"),
+                testTrack("3").copy(artist = "Unknown A"),
+                testTrack("4").copy(artist = "Unknown B"),
+                testTrack("5").copy(artist = "Liked Artist"),
+            )
+        val boosted =
+            RadioAutoplayCoordinator.applyTasteBoost(
+                tracks = tracks,
+                radioLanguage = null,
+                tasteArtists = setOf("liked artist"),
+            )
+        assertThat(boosted.take(3).map { it.id }).containsExactly("1", "2", "5").inOrder()
+    }
+
     private fun testTrack(id: String) =
         Track(
             id = id,

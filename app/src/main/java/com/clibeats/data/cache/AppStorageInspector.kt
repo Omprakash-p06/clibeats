@@ -52,7 +52,9 @@ class AppStorageInspector
                 val cacheDir = context.cacheDir
                 val songCache = sizeOf(File(cacheDir, SONG_CACHE_DIR))
                 val coverCache = sizeOf(File(cacheDir, COVER_CACHE_DIR))
-                val tempFiles = cacheChildren().sumOf(::sizeOf) + sizeOf(context.externalCacheDir)
+                val dailyPlaylistsCache = sizeOf(File(context.noBackupFilesDir, HOME_COLLECTIONS_DIR))
+                val tempFiles =
+                    cacheChildren().sumOf(::sizeOf) + sizeOf(context.externalCacheDir) + dailyPlaylistsCache
                 // Android's own compiled-code cache: counted with the app, cleared only by Android.
                 val codeCache = sizeOf(context.codeCacheDir)
                 val localCovers = sizeOf(localArtworkDir(context))
@@ -70,9 +72,7 @@ class AppStorageInspector
                 val unseen = stats?.let { (it.second - measuredData).coerceAtLeast(0L) } ?: 0L
                 val appAndSystem = (stats?.first ?: 0L) + unseen + codeCache
                 AppStorage(
-                    total =
-                        stats?.let { it.first + maxOf(it.second, measuredData) }
-                            ?: (measuredData + appAndSystem),
+                    total = stats?.let { it.first + maxOf(it.second, measuredData) } ?: measuredData,
                     songCache = songCache,
                     coverCache = coverCache,
                     localCovers = localCovers,
@@ -89,6 +89,8 @@ class AppStorageInspector
             withContext(Dispatchers.IO) {
                 cacheChildren().forEach { it.deleteRecursively() }
                 context.externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }
+                File(context.noBackupFilesDir, HOME_COLLECTIONS_DIR).deleteRecursively()
+                Unit
             }
 
         /** Deletes the covers taken from local files; the next scan reads them from the files again. */
@@ -120,6 +122,7 @@ class AppStorageInspector
             const val COVER_CACHE_DIR = "image_cache"
             const val DOWNLOADS_DIR = "downloads"
             const val DOWNLOAD_COVERS_DIR = "download_covers"
+            const val HOME_COLLECTIONS_DIR = "home_collections"
         }
     }
 

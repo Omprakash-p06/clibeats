@@ -4,8 +4,13 @@ package com.clibeats.presentation.playlist
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.clibeats.data.auth.YouTubeAuthStore
 import com.clibeats.data.download.TrackDownloadManager
+import com.clibeats.data.home.HomeFeedRepository
+import com.clibeats.data.network.NetworkMonitor
 import com.clibeats.data.preferences.AppPreferences
+import com.clibeats.data.provider.YouTubeMusicProvider
+import com.clibeats.domain.model.HomeItem
 import com.clibeats.domain.model.Playlist
 import com.clibeats.domain.model.Track
 import com.clibeats.domain.repository.HistoryRepository
@@ -13,15 +18,20 @@ import com.clibeats.domain.repository.LibraryRepository
 import com.clibeats.domain.repository.PlaybackRepository
 import com.clibeats.domain.repository.PlaylistRepository
 import com.clibeats.presentation.component.Notices
+import com.clibeats.presentation.component.addSongs
 import com.clibeats.presentation.component.attempt
 import com.clibeats.presentation.component.download
 import com.clibeats.presentation.component.favorites
+import com.clibeats.presentation.home.OpenedCollection
+import com.clibeats.presentation.home.loadCollection
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -33,7 +43,7 @@ import java.util.UUID
 import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LargeClass")
 @HiltViewModel
 class PlaylistViewModel
     @Inject
@@ -45,8 +55,107 @@ class PlaylistViewModel
         private val appPreferences: AppPreferences? = null,
         private val downloadManager: TrackDownloadManager? = null,
         private val notices: Notices = Notices(),
+        private val youTubeAuthStore: YouTubeAuthStore? = null,
+        private val youTubeMusicProvider: YouTubeMusicProvider? = null,
+        private val homeFeedRepository: HomeFeedRepository? = null,
+        private val networkMonitor: NetworkMonitor? = null,
     ) : ViewModel() {
         private val _selectedPlaylistId = MutableStateFlow<String?>(null)
+        private val _youTubePlaylists = MutableStateFlow<List<HomeItem.Collection>>(emptyList())
+        val youTubePlaylists: StateFlow<List<HomeItem.Collection>> = _youTubePlaylists.asStateFlow()
+        private val _youTubePlaylistsLoading = MutableStateFlow(false)
+        val youTubePlaylistsLoading: StateFlow<Boolean> = _youTubePlaylistsLoading.asStateFlow()
+        private val _youTubePlaylistsError = MutableStateFlow(false)
+        val youTubePlaylistsError: StateFlow<Boolean> = _youTubePlaylistsError.asStateFlow()
+        private val _openedYouTube = MutableStateFlow<OpenedCollection?>(null)
+        val openedYouTube: StateFlow<OpenedCollection?> = _openedYouTube.asStateFlow()
+        private var ytLoadJob: Job? = null
+        private var ytOpenJob: Job? = null
+
+        val isYouTubeSignedIn: StateFlow<Boolean> =
+            (youTubeAuthStore?.session?.map { it != null } ?: flowOf(false))
+                .stateIn(viewModelScope, SharingStarted.Eagerly, youTubeAuthStore?.isSignedIn == true)
+
+        init {
+            youTubeAuthStore?.let { store ->
+                viewModelScope.launch {
+                    store.session.collect { session ->
+                        if (session != null) {
+                            refreshYouTubePlaylists()
+                        } else {
+                            ytLoadJob?.cancel()
+                            ytOpenJob?.cancel()
+                            _youTubePlaylists.value = emptyList()
+                            _youTubePlaylistsLoading.value = false
+                            _youTubePlaylistsError.value = false
+                            _openedYouTube.value = null
+                        }
+                    }
+                }
+            }
+        }
+
+        fun refreshYouTubePlaylists(userInitiated: Boolean = false) {
+            val provider = youTubeMusicProvider ?: return
+            if (youTubeAuthStore?.isSignedIn != true) return
+            ytLoadJob?.cancel()
+            ytLoadJob =
+                viewModelScope.launch {
+                    _youTubePlaylistsLoading.value = true
+                    _youTubePlaylistsError.value = false
+                    val previousIds = _youTubePlaylists.value.map { it.browseId }
+                    val loaded = runCatching { provider.likedPlaylists() }.getOrNull()
+                    _youTubePlaylistsLoading.value = false
+                    if (loaded != null) {
+                        val allIds = (previousIds + loaded.map { it.browseId }).distinct()
+                        if (userInitiated) {
+                            runCatching { homeFeedRepository?.invalidateCollections(allIds) }
+                        }
+                        _youTubePlaylists.value = loaded
+                        _openedYouTube.value?.let { current ->
+                            if (userInitiated) openYouTubePlaylist(current.item, forceRefresh = true)
+                        }
+                        if (userInitiated) {
+                            val noun = if (loaded.size == 1) "playlist" else "playlists"
+                            notices.show("Synced ${loaded.size} YouTube Music $noun")
+                        }
+                    } else {
+                        _youTubePlaylistsError.value = true
+                        if (userInitiated) notices.error("Couldn't sync YouTube Music playlists")
+                    }
+                }
+        }
+
+        fun openYouTubePlaylist(
+            item: HomeItem.Collection,
+            forceRefresh: Boolean = false,
+        ) {
+            val repo = homeFeedRepository ?: return
+            ytOpenJob?.cancel()
+            ytOpenJob =
+                _openedYouTube.loadCollection(
+                    scope = viewModelScope,
+                    repo = repo,
+                    monitor = networkMonitor,
+                    item = item,
+                    forceRefresh = forceRefresh,
+                    syncAfterCached = true,
+                ) {
+                    // No background multi-track stream warming.
+                }
+        }
+
+        fun closeYouTubePlaylist() {
+            ytOpenJob?.cancel()
+            _openedYouTube.value = null
+        }
+
+        fun saveYouTubePlaylistLocally(
+            name: String,
+            tracks: List<Track>,
+        ) {
+            viewModelScope.launch { notices.addSongs(playlistRepository, tracks, newName = name) }
+        }
 
         private val favorites: Flow<List<Track>> =
             libraryRepository?.getLikedSongs() ?: flowOf(emptyList())

@@ -9,8 +9,15 @@ import com.clibeats.data.local.mapper.toDomain
 import com.clibeats.data.local.mapper.toEntity
 import com.clibeats.domain.model.Track
 import com.clibeats.domain.repository.SongRepository
+import com.clibeats.domain.search.LocalTrackMatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,6 +30,23 @@ class SongRepositoryImpl
     constructor(
         private val songDao: SongDao,
     ) : SongRepository {
+        private val indexScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        /**
+         * Shared pre-normalized local library index. Subscribes lazily to Room's reactive
+         * `getLocalAsFlow()`, normalizes titles/artists/albums once per library change, and replays
+         * the cached index across consecutive keystrokes without querying SQLite per character.
+         */
+        private val indexedLocalTracks: SharedFlow<List<LocalTrackMatcher.IndexedTrack>> by lazy {
+            songDao.getLocalAsFlow()
+                .map { entities -> LocalTrackMatcher.index(entities.map { it.toDomain() }) }
+                .shareIn(
+                    scope = indexScope,
+                    started = SharingStarted.WhileSubscribed(LOCAL_INDEX_KEEP_ALIVE_MS),
+                    replay = 1,
+                )
+        }
+
         override fun getAllTracksAsFlow(): Flow<List<Track>> = songDao.getAllAsFlow().map { entities -> entities.map { it.toDomain() } }
 
         override fun getRecentlyAddedTracksAsFlow(): Flow<List<Track>> =
@@ -36,7 +60,7 @@ class SongRepositoryImpl
         override fun getLocalTrackCountAsFlow(): Flow<Int> = songDao.countLocalAsFlow()
 
         override fun searchLocalTracksAsFlow(query: String): Flow<List<Track>> =
-            songDao.searchLocalAsFlow(query.escapeForLike()).map { entities -> entities.map { it.toDomain() } }
+            indexedLocalTracks.map { indexed -> LocalTrackMatcher.search(indexed, query) }
 
         override fun getPlayedOnlineTracksAsFlow(sinceEpochMs: Long): Flow<List<Track>> =
             songDao.getPlayedOnlineAsFlow(sinceEpochMs).map { entities -> entities.map { it.toDomain() } }
@@ -69,4 +93,8 @@ class SongRepositoryImpl
         }
 
         override suspend fun deleteTrack(id: String) = songDao.deleteById(id)
+
+        private companion object {
+            const val LOCAL_INDEX_KEEP_ALIVE_MS = 30_000L
+        }
     }

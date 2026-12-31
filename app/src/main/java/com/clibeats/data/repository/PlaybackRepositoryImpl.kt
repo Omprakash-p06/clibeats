@@ -53,6 +53,7 @@ class PlaybackRepositoryImpl
         private val imageLoader: dagger.Lazy<ImageLoader>,
         @ApplicationContext private val appContext: Context,
         @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+        private val appPreferences: com.clibeats.data.preferences.AppPreferences? = null,
     ) : PlaybackRepository {
         private val repositoryScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
@@ -60,6 +61,8 @@ class PlaybackRepositoryImpl
         private val forward = ArrayDeque<Track>()
 
         @Volatile private var goingBack = false
+
+        @Volatile private var queueBeforeRadio: Boolean = true
 
         override val playbackState: StateFlow<PlaybackState> = playerAdapter.playbackState
         override val queueState: StateFlow<List<Track>> = playerAdapter.queueFlow
@@ -83,6 +86,11 @@ class PlaybackRepositoryImpl
             runCatching { appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager }.getOrNull()
 
         init {
+            appPreferences?.queueBeforeRadio?.let { prefFlow ->
+                repositoryScope.launch {
+                    prefFlow.collect { queueBeforeRadio = it }
+                }
+            }
             repositoryScope.launch {
                 queuePersistence.restore(playerAdapter)
                 restored.complete(Unit)
@@ -149,7 +157,10 @@ class PlaybackRepositoryImpl
         override fun addToQueue(track: Track) {
             val traceId = DiagnosticLogger.generateTraceId()
             DiagnosticLogger.logTrackSelected(traceId, track.id, track.title)
-            repositoryScope.launch(Dispatchers.Main.immediate) { playerAdapter.addToQueue(track) }
+            val beforeRadio = queueBeforeRadio
+            repositoryScope.launch(Dispatchers.Main.immediate) {
+                playerAdapter.addToQueue(track, beforeRadio = beforeRadio)
+            }
         }
 
         override fun playNext(track: Track) {

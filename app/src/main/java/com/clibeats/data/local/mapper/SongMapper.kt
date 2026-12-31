@@ -16,6 +16,7 @@ fun SongEntity.toDomain(): Track =
         artworkUrl = artworkUrl,
         streamUrl = streamUrl,
         providerId = providerId,
+        addedAt = cachedAt ?: 0L,
     )
 
 fun Track.toEntity(

@@ -168,9 +168,30 @@ internal fun LyricsPanel(
                 is LyricsState.Loaded ->
                     when (val lyrics = state.lyrics) {
                         is Lyrics.Synced -> {
-                            val hasWords = remember(lyrics) { lyrics.lines.any { it.words.isNotEmpty() } }
-                            val position = rememberPlaybackPosition(playback, livePosition, positionTicks, hasWords)
-                            SyncedLyrics(lyrics, position, onSeek, extras)
+                            val brokenSync =
+                                remember(lyrics) {
+                                    val nonBlank = lyrics.lines.filter { it.text.isNotBlank() }
+                                    nonBlank.size >= 2 &&
+                                        (
+                                            nonBlank.map { it.startMs }.distinct().size < 2 ||
+                                                (nonBlank.size >= 3 && nonBlank.maxOf { it.startMs } < 1_000L)
+                                        )
+                                }
+                            if (brokenSync) {
+                                val fallbackPlain =
+                                    remember(lyrics) {
+                                        Lyrics.Plain(
+                                            text = lyrics.lines.joinToString("\n") { it.text.trim() }.trim(),
+                                            source = lyrics.source,
+                                            pickedByUser = lyrics.pickedByUser,
+                                        )
+                                    }
+                                PlainLyrics(fallbackPlain, extras)
+                            } else {
+                                val hasWords = remember(lyrics) { lyrics.lines.any { it.words.isNotEmpty() } }
+                                val position = rememberPlaybackPosition(playback, livePosition, positionTicks, hasWords)
+                                SyncedLyrics(lyrics, position, onSeek, extras)
+                            }
                         }
                         is Lyrics.Plain -> PlainLyrics(lyrics, extras)
                     }
@@ -494,7 +515,11 @@ private fun rememberPlaybackPosition(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(trackId, playback.isPlaying, hasWordTiming, resumed) {
-        position.longValue = livePosition()
+        val currentLive = livePosition()
+        val duration = playback.durationMs
+        // Avoid inheriting a stale end-of-previous-track position while Media3 switches items.
+        position.longValue =
+            if (duration > 0L && currentLive > duration + STALE_POSITION_GRACE_MS) 0L else currentLive
         if (!playback.isPlaying || !resumed) return@LaunchedEffect
         if (hasWordTiming) {
             while (true) {
@@ -547,6 +572,9 @@ private fun SyncedLyrics(
         val wait = followPausedUntil - System.currentTimeMillis()
         if (wait > 0) delay(wait)
         following = true
+    }
+    LaunchedEffect(lyrics) {
+        if (active <= 0) listState.scrollToItem(0)
     }
     LaunchedEffect(active, following) {
         if (!following || active < 0) return@LaunchedEffect
@@ -959,6 +987,7 @@ private fun Modifier.fadingEdges(): Modifier =
 private fun distanceFade(distance: Int): Float = if (distance <= 1) 1f else maxOf(0.45f, 1f - 0.18f * (distance - 1))
 
 private const val FOLLOW_SCROLL_MS = 520
+private const val STALE_POSITION_GRACE_MS = 2_000L
 private const val SUB_ALPHA = 0.5f
 private const val TRANSLATION_ACTIVE_ALPHA = 0.95f
 private const val SUB_DIM_ALPHA = 0.4f

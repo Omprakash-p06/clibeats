@@ -12,4 +12,5 @@ import kotlinx.serialization.json.JsonElement
 @Serializable
 data class SearchResponse(
     val contents: JsonElement? = null,
+    val responseContext: BrowseResponseContext? = null,
 )

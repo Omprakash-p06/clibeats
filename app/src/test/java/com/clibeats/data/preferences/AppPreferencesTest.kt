@@ -120,15 +120,45 @@ class AppPreferencesTest {
         }
 
     @Test
-    fun artworkDefaultsOnAndChoicesAreIndependent() =
+    fun artworkDefaultsKeepCoversAndBlurredBackgroundOffIndependently() =
         runTest {
-            assertEquals(true, appPreferences.animatedBackground.first())
-            assertEquals(true, appPreferences.lockMotion.first())
-            appPreferences.setLockMotion(false)
-            assertEquals(false, appPreferences.lockMotion.first())
-            assertEquals(true, appPreferences.animatedBackground.first())
-            appPreferences.setAnimatedBackground(false)
+            assertEquals(false, appPreferences.animatedCovers.first())
             assertEquals(false, appPreferences.animatedBackground.first())
+            appPreferences.setAnimatedBackground(true)
+            assertEquals(true, appPreferences.animatedBackground.first())
+            assertEquals(false, appPreferences.animatedCovers.first())
+            appPreferences.setAnimatedCovers(true)
+            assertEquals(true, appPreferences.animatedCovers.first())
+        }
+
+    @Test
+    fun streamingQualityDefaultsToHighOnMobileAndHighOnWifiWhilePreservingExplicitChoices() =
+        runTest {
+            assertEquals(
+                com.clibeats.domain.model.StreamQualityChoice.HIGH,
+                appPreferences.mobileStreamQuality.first(),
+            )
+            assertEquals(
+                com.clibeats.domain.model.StreamQualityChoice.HIGH,
+                appPreferences.wifiStreamQuality.first(),
+            )
+
+            // Legacy user who explicitly turned highQualityStreaming off retains LOW on mobile.
+            val legacy = AppPreferences(createTestDataStore())
+            legacy.setHighQualityStreaming(false)
+            assertEquals(com.clibeats.domain.model.StreamQualityChoice.LOW, legacy.mobileStreamQuality.first())
+
+            // Explicit user selections persist across reads.
+            appPreferences.setMobileStreamQuality(com.clibeats.domain.model.StreamQualityChoice.HIGH)
+            appPreferences.setWifiStreamQuality(com.clibeats.domain.model.StreamQualityChoice.LOW)
+            assertEquals(
+                com.clibeats.domain.model.StreamQualityChoice.HIGH,
+                appPreferences.mobileStreamQuality.first(),
+            )
+            assertEquals(
+                com.clibeats.domain.model.StreamQualityChoice.LOW,
+                appPreferences.wifiStreamQuality.first(),
+            )
         }
 
     @Test

@@ -270,8 +270,10 @@ class DownloadStreamFetcher
         }
 
         private fun openFull(url: String): Response {
-            val request = Request.Builder().url(url).build()
-            return okHttpClient.newCall(request).execute()
+            val builder = Request.Builder().url(url)
+            com.clibeats.data.provider.youtube.YouTubeMediaHeaders.headersFor(url)
+                .forEach { (name, value) -> builder.header(name, value) }
+            return okHttpClient.newCall(builder.build()).execute()
         }
 
         private fun openRange(
@@ -279,8 +281,10 @@ class DownloadStreamFetcher
             from: Long,
             to: Long,
         ): Response {
-            val request = Request.Builder().url(url).header("Range", "bytes=$from-$to").build()
-            return okHttpClient.newCall(request).execute()
+            val builder = Request.Builder().url(url).header("Range", "bytes=$from-$to")
+            com.clibeats.data.provider.youtube.YouTubeMediaHeaders.headersFor(url)
+                .forEach { (name, value) -> builder.header(name, value) }
+            return okHttpClient.newCall(builder.build()).execute()
         }
 
         companion object {

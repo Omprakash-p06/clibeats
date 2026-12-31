@@ -35,9 +35,10 @@ class NowPlayingLayoutTest {
     fun `cover and waveform scale with safe height across navigation modes`() {
         for ((width, height) in listOf(360 to 698, 360 to 726, 411 to 852, 432 to 920)) {
             val layout = nowPlayingLayout(width.dp, height.dp)
-            assertThat(layout.artworkLimit.value).isWithin(0.1f).of(height * 0.4f)
-            assertThat(layout.waveformFullHeight.value).isWithin(0.1f).of(height * 0.22f)
-            assertThat(estimatedArtworkWidthFill(width.toFloat(), height.toFloat())).isAtLeast(0.78f)
+            val contentWidth = width - layout.horizontalPadding.value * 2
+            assertThat(layout.artworkLimit.value).isWithin(0.1f).of(minOf(contentWidth, height * 0.42f))
+            assertThat(layout.waveformFullHeight.value).isWithin(0.1f).of(height * 0.20f)
+            assertThat(estimatedArtworkWidthFill(width.toFloat(), height.toFloat())).isAtLeast(0.80f)
             assertThat(layout.playButtonSize.value).isAtLeast(64f)
         }
     }
@@ -46,6 +47,56 @@ class NowPlayingLayoutTest {
     fun `limits artwork on narrow phones and keeps controls usable with large type`() {
         assertThat(nowPlayingLayout(320.dp, 900.dp).artworkLimit).isEqualTo(280.dp)
         assertThat(estimatedArtworkWidthFill(360f, 698f, fontScale = 1.15f)).isAtLeast(0.70f)
-        assertThat(nowPlayingLayout(360.dp, 640.dp).waveformFullHeight.value).isAtLeast(140f)
+        assertThat(nowPlayingLayout(360.dp, 640.dp).waveformFullHeight.value).isAtLeast(126f)
+    }
+
+    @Test
+    fun `cover and info block have equal vertical spacing between header, cover, info, and waveform`() {
+        val devices =
+            listOf(
+                Triple(320, 640, 1f),
+                Triple(360, 698, 1f),
+                Triple(360, 726, 1f),
+                Triple(360, 698, 1.15f),
+                Triple(411, 852, 1f),
+                Triple(432, 920, 1f),
+                Triple(412, 1050, 1f),
+            )
+        val infoHeights = listOf(64, 92, 126)
+        for ((w, h, fontScale) in devices) {
+            val layout = nowPlayingLayout(w.dp, h.dp, fontScale)
+            val contentW = (w - layout.horizontalPadding.value * 2).toInt()
+            val fixedChrome =
+                (
+                    layout.headerVerticalPadding.value * 2 + 4f + layout.playingFromTopPadding.value + 38f * fontScale +
+                        layout.afterHeaderGap.value +
+                        layout.waveformFullHeight.value +
+                        layout.afterWaveformGap.value +
+                        layout.volumeRowHeight.value +
+                        48f + layout.bottomRowBottomPadding.value
+                ).toInt()
+            val middleHeight = (h - fixedChrome).coerceAtLeast(220)
+            for (infoH in infoHeights) {
+                val p =
+                    computeNowPlayingMiddlePlacement(
+                        containerWidthPx = contentW,
+                        containerHeightPx = middleHeight,
+                        infoHeightPx = infoH,
+                        artworkLimitPx = layout.artworkLimit.value.toInt(),
+                        minInfoGapPx = layout.afterArtworkGap.value.toInt(),
+                        lyricsProgress = 0f,
+                        lyricsTopGapPx = 8,
+                        lyricsBottomGapPx = 6,
+                    )
+                val gapAboveArt = p.artTopPx
+                val artBottom = p.artTopPx + p.artSidePx
+                val gapAboveInfo = p.infoTopPx - artBottom
+                val gapBelowInfo = middleHeight - (p.infoTopPx + infoH)
+                assertThat(gapAboveArt).isAtLeast(layout.afterArtworkGap.value.toInt())
+                assertThat(gapAboveInfo).isAtLeast(layout.afterArtworkGap.value.toInt())
+                assertThat(kotlin.math.abs(gapAboveArt - gapAboveInfo)).isAtMost(1)
+                assertThat(kotlin.math.abs(gapAboveInfo - gapBelowInfo)).isAtMost(1)
+            }
+        }
     }
 }

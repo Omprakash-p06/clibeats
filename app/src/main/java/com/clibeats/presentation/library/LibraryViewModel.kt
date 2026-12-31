@@ -1,18 +1,22 @@
-@file:Suppress("ForbiddenImport")
+@file:Suppress("ForbiddenImport", "TooManyFunctions")
 
 package com.clibeats.presentation.library
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.clibeats.data.preferences.AppPreferences
+import com.clibeats.domain.model.Playlist
 import com.clibeats.domain.model.Track
 import com.clibeats.domain.repository.HistoryRepository
 import com.clibeats.domain.repository.PlaybackRepository
+import com.clibeats.domain.repository.PlaylistRepository
 import com.clibeats.domain.repository.SongRepository
 import com.clibeats.presentation.component.Notices
+import com.clibeats.presentation.component.isLocalFilePlaylist
 import com.clibeats.presentation.playlist.PlaylistViewMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,10 +31,10 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * Library sections, in the order of the switch at the top. Artists and Albums unify online played songs and
- * local device music into a single directory instead of duplicating them across separate Online / Local tabs.
+ * Library sections, in the order of the switch at the top:
+ * Playlists, Tracks, Artists, Albums, and local Folders (with embedded .m3u/.m3u8 playlists).
  */
-enum class LibraryMode { PLAYLISTS, TRACKS, ARTISTS, ALBUMS }
+enum class LibraryMode { PLAYLISTS, TRACKS, ARTISTS, ALBUMS, FOLDERS }
 
 /** Source filter applied across Tracks, Artists, and Albums. */
 enum class LibrarySourceFilter(val label: String) {
@@ -39,6 +43,7 @@ enum class LibrarySourceFilter(val label: String) {
     LOCAL("LOCAL"),
 }
 
+@Suppress("LongParameterList")
 @HiltViewModel
 class LibraryViewModel
     @Inject
@@ -48,6 +53,7 @@ class LibraryViewModel
         private val appPreferences: AppPreferences? = null,
         private val historyRepository: HistoryRepository? = null,
         private val notices: Notices = Notices(),
+        private val playlistRepository: PlaylistRepository? = null,
     ) : ViewModel() {
         private val _mode = MutableStateFlow(LibraryMode.TRACKS)
         val mode: StateFlow<LibraryMode> = _mode.asStateFlow()
@@ -73,16 +79,29 @@ class LibraryViewModel
                 .map { it.isNotEmpty() }
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), true)
 
-        private fun sortFlow(saved: kotlinx.coroutines.flow.Flow<String?>?): StateFlow<GroupSort> =
+        private fun sortFlow(
+            saved: Flow<String?>?,
+            default: GroupSort = GroupSort.RECENT,
+        ): StateFlow<GroupSort> =
             (saved ?: flowOf(null))
-                .map { name -> GroupSort.entries.firstOrNull { it.name == name } ?: GroupSort.RECENT }
-                .stateIn(viewModelScope, SharingStarted.Eagerly, GroupSort.RECENT)
+                .map { name -> GroupSort.entries.firstOrNull { it.name == name } ?: default }
+                .stateIn(viewModelScope, SharingStarted.Eagerly, default)
+
+        /** How Tracks (and folder tracks) are ordered: Recent by default, then A–Z, Artist, Most Played. */
+        val trackSort: StateFlow<TrackSort> =
+            (appPreferences?.libraryTrackSort ?: flowOf(null))
+                .map { name -> TrackSort.entries.firstOrNull { it.name == name } ?: TrackSort.RECENT }
+                .stateIn(viewModelScope, SharingStarted.Eagerly, TrackSort.RECENT)
 
         /** How Artists are ordered (recently played first unless changed; remembered). */
         val artistSort: StateFlow<GroupSort> = sortFlow(appPreferences?.libraryArtistSort)
 
         /** How Albums are ordered (recently played first unless changed; remembered separately). */
         val albumSort: StateFlow<GroupSort> = sortFlow(appPreferences?.libraryAlbumSort)
+
+        fun setTrackSort(sort: TrackSort) {
+            viewModelScope.launch { appPreferences?.setLibraryTrackSort(sort.name) }
+        }
 
         fun setArtistSort(sort: GroupSort) {
             viewModelScope.launch { appPreferences?.setLibrarySort(albums = false, sort.name) }
@@ -102,6 +121,16 @@ class LibraryViewModel
             viewModelScope.launch { appPreferences?.setLibraryGroupView(mode.name) }
         }
 
+        /** Tracks layout (list, details, small/large grid); remembered across launches. */
+        val trackView: StateFlow<PlaylistViewMode> =
+            (appPreferences?.libraryTrackView ?: flowOf(null))
+                .map { name -> name?.let(PlaylistViewMode::fromName) ?: PlaylistViewMode.LIST }
+                .stateIn(viewModelScope, SharingStarted.Eagerly, PlaylistViewMode.LIST)
+
+        fun setTrackView(mode: PlaylistViewMode) {
+            viewModelScope.launch { appPreferences?.setLibraryTrackView(mode.name) }
+        }
+
         fun setSourceFilter(filter: LibrarySourceFilter) {
             _sourceFilter.value = filter
             _opened.value = null
@@ -109,7 +138,7 @@ class LibraryViewModel
 
         private val _opened = MutableStateFlow<OpenedGroup?>(null)
 
-        /** The artist or album open over the list; null when none is. */
+        /** The artist, album, folder, or folder playlist open over the list; null when none is. */
         val opened: StateFlow<OpenedGroup?> = _opened.asStateFlow()
 
         fun open(group: OpenedGroup?) {
@@ -127,48 +156,107 @@ class LibraryViewModel
 
         private val localTracksFlow = songRepository.getLocalTracksAsFlow()
 
+        private val localPlaylistsFlow: Flow<List<Playlist>> =
+            (playlistRepository?.getAllPlaylistsAsFlow() ?: flowOf(emptyList()))
+                .map { list -> list.filter { it.isLocalFilePlaylist() } }
+
+        /** Live tracks for an `.m3u` / `.m3u8` / `.pls` playlist opened inside a Folder. */
         @OptIn(ExperimentalCoroutinesApi::class)
-        val uiState: StateFlow<LibraryUiState> =
-            combine(
-                _mode,
-                _sourceFilter,
-            ) { mode, filter -> mode to filter }
+        val openedFolderPlaylist: StateFlow<OpenedFolderPlaylist?> =
+            _opened.flatMapLatest { group ->
+                val target = group as? OpenedGroup.FolderPlaylist ?: return@flatMapLatest flowOf(null)
+                val repo = playlistRepository ?: return@flatMapLatest flowOf(null)
+                combine(
+                    localPlaylistsFlow,
+                    repo.getSongsForPlaylistAsFlow(target.playlistId),
+                ) { playlists, tracks ->
+                    val meta = playlists.firstOrNull { it.id == target.playlistId } ?: return@combine null
+                    OpenedFolderPlaylist(meta, target.folderPath, tracks)
+                }
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
+
+        private data class SortBundle(
+            val trackSort: TrackSort,
+            val artistSort: GroupSort,
+            val albumSort: GroupSort,
+        )
+
+        private data class LibrarySources(
+            val mode: LibraryMode,
+            val filteredTracks: List<Track>,
+            val localTracks: List<Track>,
+            val localPlaylists: List<Playlist>,
+        )
+
+        private val sortsFlow: Flow<SortBundle> =
+            combine(trackSort, artistSort, albumSort, ::SortBundle)
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private val sourcesFlow: Flow<LibrarySources> =
+            combine(_mode, _sourceFilter, ::Pair)
                 .flatMapLatest { (mode, filter) ->
-                    if (mode == LibraryMode.PLAYLISTS) {
-                        flowOf(emptyList())
-                    } else {
-                        when (filter) {
-                            LibrarySourceFilter.ONLINE -> onlineTracksFlow
-                            LibrarySourceFilter.LOCAL -> localTracksFlow
-                            LibrarySourceFilter.ALL ->
+                    val tracksForMode =
+                        when {
+                            mode == LibraryMode.PLAYLISTS -> flowOf(emptyList())
+                            mode == LibraryMode.FOLDERS -> localTracksFlow
+                            filter == LibrarySourceFilter.ONLINE -> onlineTracksFlow
+                            filter == LibrarySourceFilter.LOCAL -> localTracksFlow
+                            else ->
                                 combine(onlineTracksFlow, localTracksFlow) { online, local ->
                                     (online + local).distinctBy { it.id }
                                 }
                         }
+                    combine(tracksForMode, localTracksFlow, localPlaylistsFlow) { tracks, local, playlists ->
+                        LibrarySources(mode, tracks, local, playlists)
                     }
-                }.let { tracksFlow ->
-                    combine(
-                        tracksFlow,
-                        playCounts,
-                        lastPlayed,
-                        artistSort,
-                        albumSort,
-                    ) { tracks, counts, last, aSort, alSort ->
-                        if (tracks.isEmpty()) {
-                            LibraryUiState.Empty
-                        } else {
-                            LibraryUiState.Success(
-                                tracks = tracks,
-                                artists = buildArtists(tracks, counts, aSort, last),
-                                albums = buildAlbums(tracks, counts, alSort, last),
-                            )
-                        }
+                }
+
+        val uiState: StateFlow<LibraryUiState> =
+            combine(sourcesFlow, playCounts, lastPlayed, sortsFlow) { sources, counts, last, sorts ->
+                val folders =
+                    buildFolders(
+                        localTracks = sources.localTracks,
+                        localPlaylists = sources.localPlaylists,
+                        playCounts = counts,
+                        lastPlayed = last,
+                        folderSort = GroupSort.A_TO_Z,
+                        trackSort = sorts.trackSort,
+                    )
+                val localFolderPlaylists = buildLocalFolderPlaylists(sources.localPlaylists)
+                val emptyForMode =
+                    when (sources.mode) {
+                        LibraryMode.FOLDERS -> folders.isEmpty() && localFolderPlaylists.isEmpty()
+                        else -> sources.filteredTracks.isEmpty()
                     }
-                }.stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5_000L),
-                    initialValue = LibraryUiState.Loading,
-                )
+                if (emptyForMode) {
+                    LibraryUiState.Empty
+                } else {
+                    val sortedTracks = sortTracks(sources.filteredTracks, sorts.trackSort, counts, last)
+                    LibraryUiState.Success(
+                        tracks = sortedTracks,
+                        artists = buildArtists(sources.filteredTracks, counts, sorts.artistSort, last),
+                        albums = buildAlbums(sources.filteredTracks, counts, sorts.albumSort, last),
+                        folders = folders,
+                        localFolderPlaylists = localFolderPlaylists,
+                    )
+                }
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000L),
+                initialValue = LibraryUiState.Loading,
+            )
+
+        /** Copies an `.m3u8` / `.m3u` folder playlist into an editable app playlist. */
+        fun saveFolderPlaylistAsAppPlaylist(
+            source: Playlist,
+            tracks: List<Track>,
+        ) {
+            val repo = playlistRepository ?: return
+            viewModelScope.launch {
+                repo.createAppPlaylist(source.name, tracks.map { it.id })
+                notices.show("Saved \"${source.name}\" to your playlists")
+            }
+        }
 
         /** Clears the Library's played online list only; Home "Recently played" keeps its own. */
         fun clearPlayedHistory() {
@@ -185,13 +273,13 @@ class LibraryViewModel
             viewModelScope.launch { appPreferences?.setLibrarySection(mode.name) }
         }
 
-        /** Re-tapping the Library tab: the next section along (Playlists → Tracks → Artists → Albums). */
+        /** Re-tapping the Library tab: the next section along (Playlists → Tracks → Artists → Albums → Folders). */
         fun nextMode() {
             val all = LibraryMode.entries
             setMode(all[(all.indexOf(_mode.value) + 1) % all.size])
         }
 
-        /** Plays an artist's or album's songs from [index]; "Playing from" shows its name. */
+        /** Plays an artist's, album's, or folder's songs from [index]; "Playing from" shows its name. */
         fun playGroup(
             tracks: List<Track>,
             index: Int,
@@ -201,16 +289,25 @@ class LibraryViewModel
         }
 
         /**
-         * Back (or tapping the Library tab again): closes an open artist/album back to its list.
-         * Returns false when there's nothing nested to close.
+         * Back (or tapping the Library tab again): closes an opened folder playlist back to its folder,
+         * or an artist / album / folder back to its list. Returns false when at root.
          */
         fun stepBack(): Boolean =
-            when {
-                _opened.value != null -> {
+            when (val current = _opened.value) {
+                is OpenedGroup.FolderPlaylist -> {
+                    _opened.value =
+                        if (current.fromHub) {
+                            OpenedGroup.LocalPlaylistsHub
+                        } else {
+                            OpenedGroup.Folder(current.folderPath)
+                        }
+                    true
+                }
+                null -> false
+                else -> {
                     _opened.value = null
                     true
                 }
-                else -> false
             }
 
         @Suppress("UnusedParameter")
@@ -220,8 +317,6 @@ class LibraryViewModel
             index: Int,
         ) {
             viewModelScope.launch {
-                // Autoplay on: the song starts a fresh radio of related songs (the old radio is dropped).
-                // Autoplay off: the rest of the list plays after it, so the music doesn't stop.
                 val radio = appPreferences?.autoplayEnabled?.first() ?: true
                 if (radio) {
                     playbackRepository.playFrom(listOf(track), 0, "Library")

@@ -83,12 +83,6 @@ class PlaybackService : MediaLibraryService() {
     /** Silences notification sounds (WhatsApp etc.) while playing without blocking calls. */
     @Inject lateinit var playbackDndController: com.clibeats.playback.PlaybackDndController
 
-    /** Manages serialized lock-screen artwork updates and safe wallpaper restoration. */
-    @Inject lateinit var lockWallpaperController: com.clibeats.playback.lockscreen.LockWallpaperController
-
-    /** Shared on-device cover analyzer reused by lock-screen and media notification framing. */
-    @Inject lateinit var artworkIntelligence: com.clibeats.playback.lockscreen.ArtworkIntelligence
-
     /** Whether the playing song is in Favorites; drives the heart on the notification. */
     @Volatile private var currentLiked = false
 
@@ -105,9 +99,10 @@ class PlaybackService : MediaLibraryService() {
         val session =
             MediaLibrarySession.Builder(this, previousFromHistory(player), LibraryCallback())
                 .setBitmapLoader(
-                    // Cached covers with fallbacks; upgrades smoothly when high-res or smart-framed cover lands.
-                    ArtworkBitmapLoader(this, imageLoader, artworkIntelligence) { source, tag ->
-                        scope.launch { showUpgradedArtwork(source, tag) }
+                    // Cached covers with fallbacks; redraws the notification once a sharper cover lands
+                    // without mutating ExoPlayer's active MediaItem mid-playback.
+                    ArtworkBitmapLoader(this, imageLoader) {
+                        scope.launch { librarySession?.let { onUpdateNotification(it) } }
                     },
                 ).apply { sessionActivity()?.let(::setSessionActivity) }
                 .build()
@@ -115,7 +110,6 @@ class PlaybackService : MediaLibraryService() {
         session.setCustomLayout(customLayout())
         player.addListener(repeatListener)
         watchFavorite()
-        lockWallpaperController.start()
         // The app drives ExoPlayer directly (no MediaController), so register the session explicitly;
         // otherwise Media3 never posts the media notification.
         addSession(session)
@@ -156,28 +150,6 @@ class PlaybackService : MediaLibraryService() {
                 }
         }
         return result
-    }
-
-    /**
-     * The high-res cover landed after a smaller one was shown. The notification is simply redrawn, but the
-     * lock screen and the media card only reload artwork when the song's metadata changes, so the current
-     * item gets the same cover URL with a `#hq` marker. Same stream URI, so ExoPlayer updates it in place
-     * (no re-buffering); the loader then hands back the sharp cover it already holds.
-     */
-    private fun showUpgradedArtwork(
-        source: String,
-        tag: String,
-    ) {
-        val item = player.currentMediaItem
-        val metadata = item?.mediaMetadata
-        val artworkUri = metadata?.artworkUri
-        val sameSong = item != null && metadata?.extras?.getString(ArtworkBitmapLoader.ARTWORK_SOURCE_KEY) == source
-        if (sameSong && artworkUri != null && artworkUri.fragment != tag) {
-            val upgradedUri = artworkUri.buildUpon().fragment(tag).build()
-            val upgraded = metadata.buildUpon().setArtworkUri(upgradedUri).build()
-            player.replaceMediaItem(player.currentMediaItemIndex, item.buildUpon().setMediaMetadata(upgraded).build())
-        }
-        librarySession?.let { onUpdateNotification(it) }
     }
 
     // Every controller is accepted on purpose. A package allow-list breaks real controls: Samsung's lock
@@ -230,24 +202,12 @@ class PlaybackService : MediaLibraryService() {
         Log.i(TAG, "taskRemoved playing=${player.isPlaying} items=${player.mediaItemCount}")
         if (!stillPlaying) {
             playbackDndController.deactivate()
-            scope.launch {
-                lockWallpaperController.onTaskRemoved(stillPlaying = false)
-                if (!player.isPlaying || player.mediaItemCount == 0) {
-                    stopSelf()
-                }
-            }
-        } else {
-            // Preserve background audio while restoring the user's wallpaper once and suppressing
-            // reapplication until the next deliberate play or app reopen.
-            scope.launch {
-                lockWallpaperController.onTaskRemoved(stillPlaying = true)
-            }
+            stopSelf()
         }
     }
 
     override fun onDestroy() {
         playbackDndController.deactivate()
-        lockWallpaperController.onServiceDestroyed(stillPlaying = player.isPlaying && player.mediaItemCount > 0)
         scope.cancel()
         player.removeListener(repeatListener)
         // The ExoPlayer is a DI singleton owned by the app (PlayerAdapter), not by this service:

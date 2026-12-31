@@ -27,4 +27,16 @@ class LocalMusicScannerFormatsTest {
     fun `lyric sidecars are skipped even when declared as audio`() {
         assertThat(LocalMusicScanner.isAudio("audio/x-lrc", "song.LRC")).isFalse()
     }
+
+    @Test
+    fun `ghost zero-byte, dot-prefixed, and hidden-directory MediaStore entries are skipped`() {
+        val ghostName = "ho2X6kOlncMY35beCj9A38pK7qbXE7JlNp7zOXSrwgRZALNNcuSMkgkxcljifAjW.flac"
+        assertThat(LocalMusicScanner.isValidMediaStoreEntry(ghostName, "audio/flac", 0L, "Music/")).isFalse()
+        assertThat(LocalMusicScanner.isValidMediaStoreEntry(".trashed-123-song.flac", "audio/flac", 1024L, "Music/"))
+            .isFalse()
+        assertThat(LocalMusicScanner.isValidMediaStoreEntry("thumb.mp3", "audio/mpeg", 1024L, "Music/.thumbnails/"))
+            .isFalse()
+        assertThat(LocalMusicScanner.isValidMediaStoreEntry("song.flac", "audio/flac", 4_200_000L, "Music/English/"))
+            .isTrue()
+    }
 }

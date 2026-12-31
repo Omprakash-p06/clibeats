@@ -45,9 +45,75 @@ fun JsonElement.genreButtons(): Map<String, Pair<String, String>> =
         name to (id to params)
     }.toMap()
 
-/** Token for the next part of a feed, or null when there's no more. */
+/** Token for the next part of a feed or playlist, supporting both legacy and modern continuation renderers. */
 fun JsonElement.feedContinuation(): String? =
-    findAll(this, "nextContinuationData").firstNotNullOfOrNull { it.nav("continuation")?.safeString() }
+    findAll(this, "nextContinuationData")
+        .firstNotNullOfOrNull { it.nav("continuation")?.safeString() }
+        ?: findAll(this, "continuationItemRenderer").firstNotNullOfOrNull { item ->
+            item.nav("continuationEndpoint", "continuationCommand", "token")?.safeString()
+                ?: findAll(item, "continuationCommand").firstNotNullOfOrNull { it.nav("token")?.safeString() }
+                ?: item.nav("continuationEndpoint", "getTranscriptEndpoint", "params")?.safeString()
+        }
+
+/**
+ * Signed-in YouTube Music library playlists (`FEmusic_liked_playlists`): returns Liked Music (`VLLM`)
+ * and every personal/saved playlist in grid/shelf order.
+ */
+fun JsonElement.libraryPlaylists(): List<HomeItem.Collection> =
+    findAll(this, "musicTwoRowItemRenderer")
+        .mapNotNull { card ->
+            val title = card.nav("title")?.runsText()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val browse = card.nav("navigationEndpoint", "browseEndpoint") ?: return@mapNotNull null
+            val browseId = browse.nav("browseId")?.safeString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            if (!browseId.startsWith("VL") && !browseId.startsWith("PL") && browseId != "LM") {
+                val pageType =
+                    browse.nav(
+                        "browseEndpointContextSupportedConfigs",
+                        "browseEndpointContextMusicConfig",
+                        "pageType",
+                    )?.safeString()
+                if (pageType != "MUSIC_PAGE_TYPE_PLAYLIST") return@mapNotNull null
+            }
+            val normalizedId =
+                when {
+                    browseId == "LM" -> "VLLM"
+                    browseId.startsWith("PL") -> "VL$browseId"
+                    else -> browseId
+                }
+            val artwork =
+                card.nav("thumbnailRenderer", "musicThumbnailRenderer", "thumbnail", "thumbnails")
+                    ?.safeArray()
+                    ?.mapNotNull { it.nav("url")?.safeString() }
+                    ?.lastOrNull()
+            val subtitle =
+                card.nav("subtitle", "runs")
+                    ?.safeArray()
+                    .orEmpty()
+                    .mapNotNull { it.nav("text")?.safeString() }
+                    .joinToString("")
+                    .trim()
+            HomeItem.Collection(
+                browseId = normalizedId,
+                title = title,
+                subtitle = subtitle.ifBlank { "YouTube Music" },
+                artworkUrl = artwork,
+                kind = CollectionKind.PLAYLIST,
+            )
+        }
+        .distinctBy { it.browseId }
+
+/** Account display name, handle, and avatar URL from `account/account_menu`. */
+fun JsonElement.accountProfile(): Triple<String?, String?, String?>? {
+    val header = findAll(this, "activeAccountHeaderRenderer").firstOrNull() ?: return null
+    val name = header.nav("accountName")?.runsText()?.takeIf { it.isNotBlank() }
+    val handle = header.nav("channelHandle")?.runsText()?.takeIf { it.isNotBlank() }
+    val avatar =
+        header.nav("accountPhoto", "thumbnails")
+            ?.safeArray()
+            ?.mapNotNull { it.nav("url")?.safeString() }
+            ?.lastOrNull()
+    return if (name == null && handle == null && avatar == null) null else Triple(name, handle, avatar)
+}
 
 private fun JsonElement.homeItem(): HomeItem? {
     nav("musicResponsiveListItemRenderer")?.let { row -> return row.parseTrack()?.let(HomeItem::Song) }

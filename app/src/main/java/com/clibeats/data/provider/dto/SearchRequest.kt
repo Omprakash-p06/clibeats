@@ -2,7 +2,6 @@
 
 package com.clibeats.data.provider.dto
 
-import com.clibeats.data.provider.youtube.YouTubeClientConfig
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -27,29 +26,43 @@ data class SearchRequest(
         // Same, filtering to artists.
         private const val ARTISTS_FILTER_PARAM = "EgWKAQIgAWoMEA4QChADEAQQCRAF"
 
-        fun forArtists(query: String): SearchRequest = forQuery(query).copy(params = ARTISTS_FILTER_PARAM)
+        fun forArtists(
+            query: String,
+            visitorData: String? = null,
+        ): SearchRequest = forQuery(query, visitorData = visitorData).copy(params = ARTISTS_FILTER_PARAM)
 
-        fun forAlbums(query: String): SearchRequest = forQuery(query).copy(params = ALBUMS_FILTER_PARAM)
+        fun forAlbums(
+            query: String,
+            visitorData: String? = null,
+        ): SearchRequest = forQuery(query, visitorData = visitorData).copy(params = ALBUMS_FILTER_PARAM)
 
-        fun forPlaylists(query: String): SearchRequest = forQuery(query).copy(params = PLAYLISTS_FILTER_PARAM)
+        fun forPlaylists(
+            query: String,
+            visitorData: String? = null,
+        ): SearchRequest = forQuery(query, visitorData = visitorData).copy(params = PLAYLISTS_FILTER_PARAM)
 
         fun forQuery(
             query: String,
             filterSongs: Boolean = true,
+            visitorData: String? = null,
+            clientVersion: String = com.clibeats.data.provider.api.InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION,
         ): SearchRequest =
             SearchRequest(
-                context =
-                    InnerTubeContext.forClient(
-                        YouTubeClientConfig(
-                            name = "WEB_REMIX",
-                            clientName = "WEB_REMIX",
-                            clientVersion = "1.20240618.01.00",
-                            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                        ),
-                    ),
+                context = InnerTubeContext.default(visitorData = visitorData, clientVersion = clientVersion),
                 query = query,
                 // false = music videos (songs that only exist as a video, e.g. a label's lyrical upload).
                 params = if (filterSongs) SONGS_FILTER_PARAM else VIDEOS_FILTER_PARAM,
+            )
+
+        fun forUnfiltered(
+            query: String,
+            visitorData: String? = null,
+            clientVersion: String = com.clibeats.data.provider.api.InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION,
+        ): SearchRequest =
+            SearchRequest(
+                context = InnerTubeContext.default(visitorData = visitorData, clientVersion = clientVersion),
+                query = query,
+                params = null,
             )
     }
 }

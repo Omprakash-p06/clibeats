@@ -13,9 +13,13 @@ data class BrowseRequest(
     val formData: BrowseFormData? = null,
     /** A filter on the page, e.g. a mood chip ("Relax") on the home feed. */
     val params: String? = null,
+    /** Continuation token for modern InnerTube pagination (`continuationCommand.token`). */
+    val continuation: String? = null,
 ) {
     companion object {
         private const val CHARTS_BROWSE_ID = "FEmusic_charts"
+        private const val EXPLORE_BROWSE_ID = "FEmusic_explore"
+        private const val NEW_RELEASES_BROWSE_ID = "FEmusic_new_releases"
 
         /** YouTube Music's Charts page for [countryCode] (ISO 3166 alpha-2, e.g. "IN"). */
         fun charts(countryCode: String): BrowseRequest =
@@ -24,6 +28,12 @@ data class BrowseRequest(
                 browseId = CHARTS_BROWSE_ID,
                 formData = BrowseFormData(selectedValues = listOf(countryCode)),
             )
+
+        /** YouTube Music's Explore hub (new albums/singles, trending songs, moods). */
+        fun explore(): BrowseRequest = page(EXPLORE_BROWSE_ID)
+
+        /** YouTube Music's New Releases page. */
+        fun newReleases(): BrowseRequest = page(NEW_RELEASES_BROWSE_ID)
 
         fun page(browseId: String): BrowseRequest = BrowseRequest(InnerTubeContext.default(), browseId)
 
@@ -42,12 +52,18 @@ data class BrowseRequest(
         }
 
         /**
-         * The next part of a page (sent with the continuation token in the URL). [visitorData] comes from the
-         * first part's response: YouTube only serves the rest of a feed to the same visitor.
+         * The next part of a page (sent via JSON body [continuation] and/or query params). [visitorData] comes
+         * from the first part's response: YouTube only serves the rest of a feed to the same visitor.
          */
-        fun continuation(visitorData: String?): BrowseRequest {
+        fun continuation(
+            visitorData: String?,
+            continuation: String? = null,
+        ): BrowseRequest {
             val context = InnerTubeContext.default()
-            return BrowseRequest(context.copy(client = context.client.copy(visitorData = visitorData)))
+            return BrowseRequest(
+                context = context.copy(client = context.client.copy(visitorData = visitorData)),
+                continuation = continuation,
+            )
         }
     }
 }
@@ -60,8 +76,10 @@ data class BrowseFormData(
 @Serializable
 data class BrowseResponse(
     val contents: JsonElement? = null,
-    /** The rest of a feed, in a continuation response. */
+    /** The rest of a feed, in a legacy continuation response. */
     val continuationContents: JsonElement? = null,
+    /** Modern YouTube Music continuation items (`appendContinuationItemsAction.continuationItems`). */
+    val onResponseReceivedActions: JsonElement? = null,
     val responseContext: BrowseResponseContext? = null,
 )
 

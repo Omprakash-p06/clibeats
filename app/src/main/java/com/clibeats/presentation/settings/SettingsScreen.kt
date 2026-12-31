@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DownloadForOffline
@@ -106,7 +107,7 @@ fun SettingsScreen(
     val exchangeMessage by viewModel.exchangeMessage.collectAsStateWithLifecycle()
     val localFolders by viewModel.localMusicFolders.collectAsStateWithLifecycle()
     val scanStatus by viewModel.scanStatus.collectAsStateWithLifecycle()
-    val cacheUsage by viewModel.cacheUsage.collectAsStateWithLifecycle()
+    val liveCache by viewModel.cacheUsage.collectAsStateWithLifecycle()
     val artworkCacheMb by viewModel.artworkCacheMb.collectAsStateWithLifecycle()
     val downloadedBytes by viewModel.downloadedBytes.collectAsStateWithLifecycle()
     val lyricsCount by viewModel.lyricsCount.collectAsStateWithLifecycle()
@@ -116,6 +117,7 @@ fun SettingsScreen(
     val localTrackCount by viewModel.localTrackCount.collectAsStateWithLifecycle()
     val movingFromCache by viewModel.movingFromCache.collectAsStateWithLifecycle()
     val moveMessage by viewModel.moveMessage.collectAsStateWithLifecycle()
+    val youTubeAccount by viewModel.youTubeAccount.collectAsStateWithLifecycle()
 
     var folderToRemove by remember { mutableStateOf<String?>(null) }
     var pendingMoveTarget by remember { mutableStateOf<MoveTarget?>(null) }
@@ -125,10 +127,15 @@ fun SettingsScreen(
     var confirmClearLyrics by remember { mutableStateOf(false) }
     var confirmClearLocalCovers by remember { mutableStateOf(false) }
     val appStorage by viewModel.appStorage.collectAsStateWithLifecycle()
+    val cacheUsage =
+        appStorage?.let {
+            liveCache.copy(songBytes = it.songCache, artworkBytes = it.coverCache)
+        } ?: liveCache
     val waveformColor by viewModel.waveformColor.collectAsStateWithLifecycle()
     val mobileStreamQuality by viewModel.mobileStreamQuality.collectAsStateWithLifecycle()
     val wifiStreamQuality by viewModel.wifiStreamQuality.collectAsStateWithLifecycle()
     val automix by viewModel.automix.collectAsStateWithLifecycle()
+    val queueBeforeRadio by viewModel.queueBeforeRadio.collectAsStateWithLifecycle()
     val playbackDnd by viewModel.playbackDnd.collectAsStateWithLifecycle()
     val batterySaver by viewModel.batterySaver.collectAsStateWithLifecycle()
     val waveformHideControls by viewModel.waveformHideControls.collectAsStateWithLifecycle()
@@ -292,7 +299,7 @@ fun SettingsScreen(
     var section by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     LaunchedEffect(section) { if (section == null) viewModel.clearMoveMessage() }
     // Measured when Settings is actually visible and whenever a cache or the lyrics change.
-    LaunchedEffect(isActive, cacheUsage, lyricsBytes, downloadedBytes) {
+    LaunchedEffect(isActive, section, liveCache, lyricsBytes, downloadedBytes) {
         if (isActive) viewModel.refreshStorage()
     }
     BackHandler(enabled = section != null) { section = null }
@@ -322,6 +329,10 @@ fun SettingsScreen(
                     SettingsSummary(
                         theme = "${themePalette.displayName} \u00b7 ${uiState.themeMode.displayName}",
                         accent = uiState.accentColor.displayName,
+                        account =
+                            youTubeAccount?.let {
+                                "Signed in as ${it.accountName ?: it.accountHandle ?: "YouTube Music"}"
+                            } ?: "Not signed in \u00b7 sync likes & playlists",
                         localMusic = localMusicSummary(localFolders.size, localTrackCount),
                         gestures =
                             "Right: ${gestures.songSwipeRight.short()} \u00b7 " +
@@ -364,10 +375,7 @@ fun SettingsScreen(
                 ) {
                     when (shown) {
                         SettingsSection.APPEARANCE -> {
-                            val important by viewModel.importantFeedback.collectAsStateWithLifecycle(false)
                             ThemeSettingsBlock(
-                                importantFeedback = important,
-                                onImportantFeedbackChange = viewModel::setImportantFeedback,
                                 uiState = uiState,
                                 palette = themePalette,
                                 onPaletteChange = viewModel::setThemePalette,
@@ -378,8 +386,6 @@ fun SettingsScreen(
                                 onWidgetOpacityChange = viewModel::setWidgetOpacityPercent,
                                 onAnimatedCoversChange = viewModel::setAnimatedCovers,
                                 onAnimatedBackgroundChange = viewModel::setAnimatedBackground,
-                                lockMotion = viewModel.lockMotion.collectAsStateWithLifecycle(true).value,
-                                onLockMotionChange = viewModel::setLockMotion,
                             )
                             Spacer(Modifier.height(12.dp))
                             FontsSettingsBlock(fontsViewModel)
@@ -391,12 +397,22 @@ fun SettingsScreen(
                                 onHideControlsChange = viewModel::setWaveformHideControls,
                             )
                         }
+                        SettingsSection.ACCOUNT ->
+                            AccountSettingsBlock(
+                                account = youTubeAccount,
+                                onSignedIn = viewModel::onYouTubeSignedIn,
+                                onSignOut = viewModel::signOutYouTube,
+                            )
                         SettingsSection.LOCAL_MUSIC ->
                             LocalLibrarySettingsBlock(
                                 localFolders = localFolders,
                                 scanStatus = scanStatus,
                                 localTrackCount = localTrackCount,
-                                onAddFolder = { pickFolder.launch(null) },
+                                onAddFolder = {
+                                    pickFolder.launch(
+                                        com.clibeats.presentation.onboarding.defaultMusicFolderUri(),
+                                    )
+                                },
                                 onRemoveFolder = { folderToRemove = it },
                                 onRescan = viewModel::rescanLocalMusic,
                             )
@@ -408,6 +424,8 @@ fun SettingsScreen(
                                 onMobileChange = viewModel::setMobileStreamQuality,
                                 automix = automix,
                                 onAutomixChange = viewModel::setAutomix,
+                                queueBeforeRadio = queueBeforeRadio,
+                                onQueueBeforeRadioChange = viewModel::setQueueBeforeRadio,
                                 playbackDnd = playbackDnd,
                                 dndAccessGranted = dndAccessGranted,
                                 onPlaybackDndChange = { enable ->
@@ -471,6 +489,7 @@ fun SettingsScreen(
                                     MoveFromCacheUi(
                                         isMoving = movingFromCache,
                                         message = moveMessage,
+                                        onMoveAllDefault = { viewModel.exportDownloadsToDefaultFolder() },
                                         onMoveAll = {
                                             pendingMoveTarget = MoveTarget.AllDownloads
                                             pickMoveFolder.launch(null)
@@ -521,6 +540,7 @@ private fun localMusicSummary(
 private class SettingsSummary(
     val theme: String,
     val accent: String,
+    val account: String,
     val localMusic: String,
     val gestures: String,
     val streaming: String,
@@ -558,6 +578,17 @@ private fun SettingsList(
             shownDark = shownDark,
             theme = summary.theme,
             onClick = { onOpen(SettingsSection.APPEARANCE) },
+        )
+        SettingsGroup(
+            label = "Account",
+            rows =
+                listOf(
+                    {
+                        SettingsNavRow(Icons.Outlined.AccountCircle, "YouTube Music (Google)", summary.account) {
+                            onOpen(SettingsSection.ACCOUNT)
+                        }
+                    },
+                ),
         )
         SettingsGroup(
             label = "Listening",
