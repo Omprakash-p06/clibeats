@@ -4,6 +4,7 @@
 package com.clibeats.data.download
 
 import android.content.Context
+import android.net.Uri
 import com.clibeats.data.local.dao.DownloadedSongItem
 import com.clibeats.data.local.dao.DownloadedTrackDao
 import com.clibeats.data.local.dao.SongDao
@@ -51,16 +52,44 @@ class DownloadStore
 
         fun chunksFile(hash: String): File = File(downloadsDir, "$hash.chunks")
 
+        internal fun available(path: String): Boolean =
+            if (path.startsWith("content://")) {
+                runCatching {
+                    context.contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { it.statSize != 0L } == true
+                }.getOrDefault(false)
+            } else {
+                File(path).isFile && File(path).length() > 0
+            }
+
+        suspend fun registerDocument(
+            track: Track,
+            uri: Uri,
+        ) {
+            val size = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+            require(size != null && size != 0L)
+            val stored = songDao.getById(track.id)
+            songDao.upsert(track.toEntity(stored?.localPath, stored?.cachedAt))
+            downloadedTrackDao.insert(
+                DownloadedTrackEntity(
+                    track.id,
+                    uri.toString(),
+                    size.coerceAtLeast(0),
+                    System.currentTimeMillis(),
+                    context.contentResolver.getType(uri) ?: "audio/*",
+                ),
+            )
+        }
+
         suspend fun isTrackDownloaded(songId: String): Boolean =
             withContext(Dispatchers.IO) {
                 val record = downloadedTrackDao.getById(songId) ?: return@withContext false
-                File(record.filePath).exists()
+                available(record.filePath)
             }
 
-        suspend fun existingDownload(songId: String): File? {
+        suspend fun existingDownload(songId: String): String? {
             val record = downloadedTrackDao.getById(songId)
-            val file = record?.let { File(it.filePath) }
-            return if (file?.exists() == true) {
+            val file = record?.filePath
+            return if (file != null && available(file)) {
                 file
             } else {
                 if (record != null) downloadedTrackDao.deleteById(songId)
@@ -73,7 +102,8 @@ class DownloadStore
         private val presentIds: Flow<Set<String>> =
             downloadedTrackDao.getAllFlow()
                 .map { list ->
-                    val (present, missing) = list.partition { File(it.filePath).exists() }
+                    val (present, missing) =
+                        list.partition { it.filePath.startsWith("content://") || available(it.filePath) }
                     missing.forEach { runCatching { downloadedTrackDao.deleteById(it.songId) } }
                     present.map { it.songId }.toSet()
                 }.flowOn(Dispatchers.IO)
@@ -90,7 +120,7 @@ class DownloadStore
 
         fun getTotalDownloadedSizeBytes(): Flow<Long> =
             downloadedTrackDao.getAllFlow()
-                .map { list -> list.sumOf { File(it.filePath).takeIf(File::exists)?.length() ?: 0L } }
+                .map { list -> list.sumOf { it.sizeBytes } }
                 .flowOn(Dispatchers.IO)
 
         suspend fun saveCompleted(
@@ -196,7 +226,7 @@ class DownloadStore
         suspend fun deleteTrackRecordAndFiles(trackId: String) {
             val entity = downloadedTrackDao.getById(trackId)
             downloadedTrackDao.deleteById(trackId)
-            entity?.let { File(it.filePath).delete() }
+            entity?.takeUnless { it.filePath.startsWith("content://") }?.let { File(it.filePath).delete() }
             val hash = hashFor(trackId)
             downloadsDir.listFiles { _, name -> name.startsWith(hash) }?.forEach { it.delete() }
         }

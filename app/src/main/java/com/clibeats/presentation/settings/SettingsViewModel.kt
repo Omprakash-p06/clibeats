@@ -55,6 +55,7 @@ class SettingsViewModel
         private val notices: Notices = Notices(),
         private val youTubeAuthStore: com.clibeats.data.auth.YouTubeAuthStore? = null,
         private val youTubeMusicProvider: com.clibeats.data.provider.YouTubeMusicProvider? = null,
+        val dailyUsage: com.clibeats.data.repository.DailyUsage? = null,
         private val homeFeedRepository: com.clibeats.data.home.HomeFeedRepository? = null,
     ) : ViewModel() {
         val youTubeAccount: StateFlow<com.clibeats.data.auth.YouTubeAccountSession?> =
@@ -209,12 +210,15 @@ class SettingsViewModel
         private fun formatExportResult(result: com.clibeats.data.download.ExportResult?): String =
             when {
                 result == null -> "Export failed"
+                result.skippedCount > 0 && result.exportedCount == 0 && result.failedCount == 0 ->
+                    "Already in ${result.folderLabel}"
                 result.exportedCount == 0 && result.failedCount == 0 -> "No downloaded songs to export"
                 else ->
                     buildString {
                         val songs = if (result.exportedCount == 1) "song" else "songs"
                         append("Exported ${result.exportedCount} $songs to ${result.folderLabel}")
                         if (result.redownloadedCount > 0) append(". ${result.redownloadedCount} re-downloaded in Opus")
+                        if (result.skippedCount > 0) append(". ${result.skippedCount} already present")
                         if (result.failedCount > 0) append(". ${result.failedCount} failed")
                     }
             }
@@ -299,6 +303,15 @@ class SettingsViewModel
 
         fun syncPlaybackDnd() {
             playbackDndController?.sync()
+        }
+
+        val downloadTree = appPreferences.downloadTree
+
+        fun chooseDownloadFolder(tree: Uri?) {
+            viewModelScope.launch {
+                appPreferences.setDownloadTree(tree?.toString())
+                if (tree != null) scanAllFolders()
+            }
         }
 
         val localMusicFolders: StateFlow<List<String>> =

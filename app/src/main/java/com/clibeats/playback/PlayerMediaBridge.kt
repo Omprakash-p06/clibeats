@@ -33,6 +33,7 @@ internal object PlayerMediaBridge {
             when {
                 recovery -> TrackUriResolver.placeholderUri(track, recovery = true)
                 directStreamUrl != null -> Uri.parse(directStreamUrl)
+                downloaded?.startsWith("content://") == true -> Uri.parse(downloaded)
                 downloaded != null -> Uri.fromFile(File(downloaded))
                 direct != null -> Uri.parse(direct)
                 else -> TrackUriResolver.placeholderUri(track)
@@ -101,7 +102,7 @@ internal object PlayerMediaBridge {
             bitDepth = format?.let(TrackFormatResolver::sourceDepth),
             durationMs = durationMs,
             fromDownload =
-                currentTrack?.providerId != LOCAL_PROVIDER_ID && isFileItem(player.currentMediaItem),
+                currentTrack?.providerId != LOCAL_PROVIDER_ID && isLocalMediaItem(player.currentMediaItem),
             queueSource = currentTrack?.let { queueController.sourceOf(it.id) },
             fromRadio = queueController.isRadio(currentTrack?.id),
         )

@@ -1,4 +1,4 @@
-@file:Suppress("ktlint:standard:function-naming", "MatchingDeclarationName")
+@file:Suppress("ktlint:standard:function-naming", "MatchingDeclarationName", "ForbiddenImport")
 
 package com.clibeats.presentation.component
 
@@ -22,11 +22,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.clibeats.R
+import com.clibeats.data.provider.YouTubeMusicProvider
+import com.clibeats.domain.model.HomeItem
 import com.clibeats.domain.model.Playlist
 import com.clibeats.domain.model.Track
 import com.clibeats.domain.repository.PlaylistRepository
@@ -47,7 +52,27 @@ class AddToPlaylistViewModel
     constructor(
         private val playlistRepository: PlaylistRepository,
         private val notices: Notices = Notices(),
+        private val youtube: YouTubeMusicProvider? = null,
     ) : ViewModel() {
+        suspend fun destinations(): List<HomeItem.Collection>? =
+            if (youtube?.isSignedIn == true) {
+                youtube.likedPlaylists()?.filter { it.browseId.removePrefix("VL").startsWith("PL") }
+            } else {
+                emptyList()
+            }
+
+        fun append(
+            tracks: List<Track>,
+            playlist: HomeItem.Collection,
+            success: String,
+            failure: String,
+        ) {
+            viewModelScope.launch {
+                val saved = attempt { youtube?.appendToPlaylist(playlist.browseId, tracks) }.getOrNull()
+                if (saved == true) notices.show(success) else notices.error(failure)
+            }
+        }
+
         /** Only app playlists: local M3U/PLS mirrors are read-only. */
         val appPlaylists: StateFlow<List<Playlist>> =
             playlistRepository.getAllPlaylistsAsFlow()
@@ -94,6 +119,10 @@ fun AddToPlaylistDialog(
     viewModel: AddToPlaylistViewModel = hiltViewModel(),
 ) {
     val playlists by viewModel.appPlaylists.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val remote by androidx.compose.runtime.produceState<List<HomeItem.Collection>?>(emptyList(), tracks) {
+        if (tracks.isNotEmpty() && tracks.all { it.providerId == "youtube_music" }) value = viewModel.destinations()
+    }
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
 
@@ -134,7 +163,8 @@ fun AddToPlaylistDialog(
                                 .padding(vertical = 12.dp),
                     )
                     HorizontalDivider(color = CliBeatsDivider)
-                    if (playlists.isEmpty()) {
+                    if (remote == null) Text(stringResource(R.string.cloud_unavailable))
+                    if (playlists.isEmpty() && remote.isNullOrEmpty()) {
                         Text(
                             text = "No playlists yet.",
                             color = CliBeatsTextSecondary,
@@ -142,7 +172,23 @@ fun AddToPlaylistDialog(
                         )
                     } else {
                         LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                            items(playlists, key = { it.id }) { playlist ->
+                            items(remote.orEmpty(), key = { "yt/${it.browseId}" }, contentType = { "cloud" }) { list ->
+                                Text(
+                                    text = stringResource(R.string.cloud_list, list.title),
+                                    color = CliBeatsAccent,
+                                    modifier =
+                                        Modifier.fillMaxWidth().clickable {
+                                            viewModel.append(
+                                                tracks,
+                                                list,
+                                                context.getString(R.string.cloud_added, list.title),
+                                                context.getString(R.string.cloud_denied),
+                                            )
+                                            onDismiss()
+                                        }.padding(vertical = 14.dp),
+                                )
+                            }
+                            items(playlists, key = { it.id }, contentType = { "local" }) { playlist ->
                                 Text(
                                     text = "[ ${playlist.name} ]  ${playlist.trackCount}",
                                     style = MaterialTheme.typography.bodyLarge,

@@ -54,6 +54,7 @@ class PlaybackRepositoryImpl
         @ApplicationContext private val appContext: Context,
         @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
         private val appPreferences: com.clibeats.data.preferences.AppPreferences? = null,
+        dailyUsage: DailyUsage? = null,
     ) : PlaybackRepository {
         private val repositoryScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
@@ -86,6 +87,13 @@ class PlaybackRepositoryImpl
             runCatching { appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager }.getOrNull()
 
         init {
+            if (dailyUsage != null && com.clibeats.BuildConfig.USAGE_URL.isNotEmpty()) {
+                repositoryScope.launch {
+                    playbackState.map { if (it.isPlaying) it.currentTrack?.id else null }
+                        .distinctUntilChanged()
+                        .collect { if (it != null) dailyUsage.onPlay() }
+                }
+            }
             appPreferences?.queueBeforeRadio?.let { prefFlow ->
                 repositoryScope.launch {
                     prefFlow.collect { queueBeforeRadio = it }

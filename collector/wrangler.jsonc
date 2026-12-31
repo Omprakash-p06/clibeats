@@ -1,0 +1,14 @@
+{
+  "name": "clibeats-activity",
+  "main": "worker.js",
+  "compatibility_date": "2026-05-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "triggers": { "crons": ["5 0 * * *"] },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "clibeats-activity",
+    "database_id": "302a1c7e-704a-49fd-9ac7-c3caa6ede965"
+  }]
+}

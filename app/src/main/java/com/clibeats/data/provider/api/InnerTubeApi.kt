@@ -27,6 +27,11 @@ interface InnerTubeApi {
         @Header(InnerTubeHeaderInterceptor.ANONYMOUS_HEADER) anonymous: String = "1",
     ): SearchResponse
 
+    @POST("browse/edit_playlist")
+    suspend fun editPlaylist(
+        @Body body: com.clibeats.data.provider.dto.PlaylistEdit,
+    ): JsonElement
+
     @POST("account/account_menu")
     suspend fun accountMenu(
         @Body body: BrowseRequest,

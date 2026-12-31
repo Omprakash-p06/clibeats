@@ -95,6 +95,7 @@ class AppPreferences
             val ARTWORK_CACHE_MB = intPreferencesKey("artwork_cache_mb")
             val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
             val LOCAL_MUSIC_TREE_URI = stringPreferencesKey("local_music_tree_uri") // legacy single folder
+            val DOWNLOAD_TREE = stringPreferencesKey("download_tree")
             val LOCAL_MUSIC_TREE_URIS = stringSetPreferencesKey("local_music_tree_uris")
             val HOME_RECENTS_CLEARED_AT = longPreferencesKey("home_recents_cleared_at")
             val HOME_LANGUAGES = stringSetPreferencesKey("home_languages")
@@ -384,6 +385,19 @@ class AppPreferences
         }
 
         /** SAF tree URIs of all folders scanned for local music (includes the legacy single folder). */
+        val downloadTree = dataStore.data.map { it[Keys.DOWNLOAD_TREE] }
+
+        suspend fun setDownloadTree(uri: String?) {
+            dataStore.edit {
+                if (uri == null) {
+                    it.remove(Keys.DOWNLOAD_TREE)
+                } else {
+                    it[Keys.DOWNLOAD_TREE] = uri
+                    it[Keys.LOCAL_MUSIC_TREE_URIS] = it[Keys.LOCAL_MUSIC_TREE_URIS].orEmpty() + uri
+                }
+            }
+        }
+
         val localMusicTreeUris: Flow<List<String>> =
             dataStore.data.map { prefs ->
                 (prefs[Keys.LOCAL_MUSIC_TREE_URIS].orEmpty() + listOfNotNull(prefs[Keys.LOCAL_MUSIC_TREE_URI]))
@@ -454,6 +468,7 @@ class AppPreferences
         suspend fun removeLocalMusicTreeUri(uri: String) {
             dataStore.edit {
                 it[Keys.LOCAL_MUSIC_TREE_URIS] = it[Keys.LOCAL_MUSIC_TREE_URIS].orEmpty() - uri
+                if (it[Keys.DOWNLOAD_TREE] == uri) it.remove(Keys.DOWNLOAD_TREE)
                 if (it[Keys.LOCAL_MUSIC_TREE_URI] == uri) it.remove(Keys.LOCAL_MUSIC_TREE_URI)
             }
         }
@@ -818,6 +833,7 @@ private val NOT_BACKED_UP =
         "last_playback_position",
         "local_music_tree_uri",
         "local_music_tree_uris",
+        "download_tree",
         // Restoring from the setup screen must not close setup before a folder and source are picked.
         "onboarding_done",
         "google_sign_in_prompt_v3_shown",

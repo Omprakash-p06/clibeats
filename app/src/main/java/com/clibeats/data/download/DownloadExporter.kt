@@ -43,7 +43,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
-import java.io.FileInputStream
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -54,6 +53,7 @@ data class ExportResult(
     val failedCount: Int,
     val folderLabel: String,
     val redownloadedCount: Int = 0,
+    val skippedCount: Int = 0,
 )
 
 /** Copies downloaded songs as Ogg Opus files with embedded tags and lyrics. */
@@ -83,8 +83,8 @@ class DownloadExporter
                     existingNames = existingNames,
                     onProgress = onProgress,
                     redownload = redownload,
-                ) { tempFile, targetName ->
-                    copyFileToTree(tempFile, parentDocUri, targetName)
+                ) { bytes, targetName ->
+                    copyFileToTree(bytes, parentDocUri, targetName)
                     scanExportedDocument(parentDocUri, targetName, AUDIO_OGG_MIME)
                 }
             }
@@ -106,10 +106,15 @@ class DownloadExporter
                     existingNames = existingNames,
                     onProgress = onProgress,
                     redownload = redownload,
-                ) { tempFile, targetName ->
-                    copyFileToDefaultMusicFolder(tempFile, targetName)
+                ) { bytes, targetName ->
+                    copyFileToDefaultMusicFolder(bytes, targetName)
                 }
             }
+
+        private fun ExportableDownload.exportName(): String {
+            val (song, performer) = cleanCredits(title, artist)
+            return "${sanitizeBaseName(song, performer)}.opus"
+        }
 
         private suspend fun exportItems(
             songIds: Set<String>?,
@@ -117,10 +122,13 @@ class DownloadExporter
             existingNames: MutableSet<String>,
             onProgress: (String?) -> Unit,
             redownload: suspend (ExportableDownload) -> ExportableDownload?,
-            writeTarget: (File, String) -> Unit,
+            writeTarget: (ByteArray, String) -> Unit,
         ): ExportResult {
             val items = store.exportableDownloads(songIds).filter { it.providerId != "local" }
-            val sources = items.associateWith { OpusExport.sourceFormat(it.file) }
+            val sources =
+                items.filterNot { it.exportName().lowercase() in existingNames }
+                    .associateWith { OpusExport.sourceFormat(it.file) }
+            val skipped = items.size - sources.size
             val upgradeCount = sources.values.count { it == null }
             var exported = 0
             var redownloaded = 0
@@ -141,16 +149,15 @@ class DownloadExporter
                     }
                 if (exportSong(item, existingNames, writeTarget)) exported++
             }
-            return ExportResult(exported, items.size - exported, folderLabel, redownloaded)
+            return ExportResult(exported, sources.size - exported, folderLabel, redownloaded, skipped)
         }
 
         @Suppress("ThrowsCount")
         private suspend fun exportSong(
             item: ExportableDownload,
             existingNames: MutableSet<String>,
-            writeTarget: (File, String) -> Unit,
+            writeTarget: (ByteArray, String) -> Unit,
         ): Boolean {
-            var temp: File? = null
             return try {
                 val source = item.file.readBytes()
                 val opus = OpusExport.toOgg(source) ?: throw IOException("Could not remux Opus")
@@ -158,12 +165,10 @@ class DownloadExporter
                 val tagged =
                     AudioTagWriter.writeBytes(opus, "export.opus", metadata)
                         ?: throw IOException("Could not write OpusTags")
-                temp = File.createTempFile("export_", ".opus", context.cacheDir)
-                temp.writeBytes(tagged)
                 coroutineContext.ensureActive()
                 val baseName = sanitizeBaseName(metadata.title, metadata.artist)
                 val targetName = uniqueFileName(baseName, existingNames)
-                writeTarget(temp, targetName)
+                writeTarget(tagged, targetName)
                 existingNames.add(targetName.lowercase())
                 true
             } catch (e: CancellationException) {
@@ -171,8 +176,6 @@ class DownloadExporter
             } catch (e: Exception) {
                 DiagnosticLogger.logError("DownloadExporter", "EXPORT_FAILED", "${item.songId}: ${e.message}")
                 false
-            } finally {
-                temp?.delete()
             }
         }
 
@@ -183,7 +186,8 @@ class DownloadExporter
             val (title, artist) = cleanCredits(track.title, track.artist)
             val album = AudioExportMetadata.normalizeAlbum(track.album, title)
             val embedded = TagLyricsReader.read(ByteArraySource(source)).mapNotNull(LrcParser::parse)
-            val lyrics = pickBest(embedded + listOfNotNull(resolveLyrics(track)))
+            val cached = onlineLyrics?.get()?.cached(track)
+            val lyrics = pickBest(embedded + listOfNotNull(cached ?: resolveLyrics(track)))
             val (plain, timed) = formatExportLyrics(lyrics)
             val coverBytes = resolveCoverBytes(track.artworkUrl)
             return AudioExportMetadata(
@@ -257,13 +261,13 @@ class DownloadExporter
 
         @Suppress("ThrowsCount")
         private fun copyFileToTree(
-            sourceFile: File,
+            bytes: ByteArray,
             parentDocUri: Uri,
             displayName: String,
         ) {
             val resolver = context.contentResolver
             val mimeType = exportMimeType(displayName, MimeTypeMap.getSingleton()::getMimeTypeFromExtension)
-            val expectedBytes = sourceFile.length()
+            val expectedBytes = bytes.size.toLong()
             var uri =
                 DocumentsContract.createDocument(resolver, parentDocUri, mimeType, displayName)
                     ?: throw IOException("Cannot create $displayName")
@@ -274,7 +278,7 @@ class DownloadExporter
                     if (documentName(uri) != displayName) throw IOException("Provider changed the name $displayName")
                 }
                 val out = resolver.openOutputStream(uri, "w") ?: throw IOException("Cannot open $displayName")
-                val written = streamFileToOutput(sourceFile, out)
+                val written = writeBytes(bytes, out)
                 if (written != expectedBytes) throw IOException("Exported byte count mismatch for $displayName")
             } catch (e: Exception) {
                 runCatching { DocumentsContract.deleteDocument(resolver, uri) }
@@ -316,17 +320,13 @@ class DownloadExporter
             }
         }
 
-        private fun streamFileToOutput(
-            sourceFile: File,
+        private fun writeBytes(
+            bytes: ByteArray,
             output: java.io.OutputStream,
-        ): Long =
-            output.use { out ->
-                FileInputStream(sourceFile).use { input ->
-                    val written = input.copyTo(out, BUFFER_SIZE)
-                    out.flush()
-                    written
-                }
-            }
+        ): Long {
+            output.use { it.write(bytes) }
+            return bytes.size.toLong()
+        }
 
         private fun parentDocumentUri(treeUri: Uri): Uri {
             val docId = DocumentsContract.getTreeDocumentId(treeUri)
@@ -353,7 +353,7 @@ class DownloadExporter
 
         @Suppress("ThrowsCount")
         private fun copyFileToDefaultMusicFolder(
-            sourceFile: File,
+            bytes: ByteArray,
             displayName: String,
         ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -370,9 +370,9 @@ class DownloadExporter
                     resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
                         ?: throw IOException("Cannot create $displayName in $DEFAULT_EXPORT_FOLDER_LABEL")
                 try {
-                    val expectedBytes = sourceFile.length()
+                    val expectedBytes = bytes.size.toLong()
                     val out = resolver.openOutputStream(uri, "w") ?: throw IOException("Cannot open $displayName")
-                    val written = streamFileToOutput(sourceFile, out)
+                    val written = writeBytes(bytes, out)
                     if (written != expectedBytes) throw IOException("Exported byte count mismatch for $displayName")
                     val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
                     resolver.update(uri, done, null, null)
@@ -388,7 +388,8 @@ class DownloadExporter
                     throw IOException("Cannot create $DEFAULT_EXPORT_FOLDER_LABEL")
                 }
                 val targetFile = File(targetDir, displayName)
-                sourceFile.copyTo(targetFile, overwrite = false)
+                if (!targetFile.createNewFile()) throw IOException("Destination already exists")
+                runCatching { targetFile.writeBytes(bytes) }.onFailure { targetFile.delete() }.getOrThrow()
                 MediaScannerConnection.scanFile(
                     context,
                     arrayOf(targetFile.absolutePath),
@@ -436,7 +437,6 @@ class DownloadExporter
             const val DEFAULT_EXPORT_FOLDER_LABEL = "Music/$DEFAULT_EXPORT_SUBDIR"
             private const val DEFAULT_EXPORT_RELATIVE_PATH = "$DEFAULT_EXPORT_FOLDER_LABEL/"
             private const val AUDIO_OGG_MIME = "audio/ogg"
-            private const val BUFFER_SIZE = 64 * 1024
             private const val MAX_COVER_BYTES = 300_000
             private const val MAX_BASE_NAME = 120
             private const val COVER_FETCH_TIMEOUT_MS = 3_000L
