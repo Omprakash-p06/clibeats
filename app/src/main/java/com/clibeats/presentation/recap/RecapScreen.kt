@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,12 +110,21 @@ internal fun RecapPage(
             if (page == 0) {
                 Column {
                     Text(
-                        stringResource(R.string.recap_plays, recap.plays),
+                        pluralStringResource(R.plurals.recap_plays, recap.plays, recap.plays),
                         color = ink,
                         fontSize = 47.sp,
                         fontWeight = FontWeight.Black,
                     )
-                    Text(stringResource(R.string.recap_counts, recap.songs.size, recap.artists.size), color = ink)
+                    val songs = recap.songs.size
+                    val artists = recap.artists.size
+                    Text(
+                        stringResource(
+                            R.string.recap_counts,
+                            pluralStringResource(R.plurals.recap_track_count, songs, songs),
+                            pluralStringResource(R.plurals.recap_artist_count, artists, artists),
+                        ),
+                        color = ink,
+                    )
                 }
             } else {
                 Column {

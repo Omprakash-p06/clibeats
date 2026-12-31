@@ -10,8 +10,19 @@
     <string name="recap_total">Your year on repeat.</string>
     <string name="recap_tracks">Top tracks</string>
     <string name="recap_artists">Top artists</string>
-    <string name="recap_counts">%1$d tracks  ·  %2$d artists</string>
-    <string name="recap_plays">%1$,d plays</string>
+    <string name="recap_counts">%1$s  ·  %2$s</string>
+    <plurals name="recap_track_count">
+        <item quantity="one">%1$d track</item>
+        <item quantity="other">%1$d tracks</item>
+    </plurals>
+    <plurals name="recap_artist_count">
+        <item quantity="one">%1$d artist</item>
+        <item quantity="other">%1$d artists</item>
+    </plurals>
+    <plurals name="recap_plays">
+        <item quantity="one">%1$,d play</item>
+        <item quantity="other">%1$,d plays</item>
+    </plurals>
     <string name="recap_source">From history saved on this device</string>
     <string name="recap_position">%1$02d / %2$02d</string>
 </resources>
