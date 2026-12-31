@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -55,7 +56,10 @@ internal fun RecapScreen(
 ) {
     val state = rememberPagerState { if (recap.artists.isEmpty()) 2 else 3 }
     val scope = rememberCoroutineScope()
-    HorizontalPager(state, Modifier.fillMaxSize().background(CliBeatsBackgroundDark)) { page ->
+    HorizontalPager(
+        state,
+        Modifier.fillMaxSize().background(CliBeatsBackgroundDark).navigationBarsPadding(),
+    ) { page ->
         RecapPage(
             recap,
             page,

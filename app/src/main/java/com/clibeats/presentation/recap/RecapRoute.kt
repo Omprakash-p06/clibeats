@@ -111,7 +111,10 @@ internal fun RecapRoute(viewModel: RecapViewModel = hiltViewModel()) {
         TuiButton(stringResource(R.string.recap_open, viewModel.year), Modifier.fillMaxWidth()) { open = true }
     }
     if (open) {
-        Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Dialog(
+            onDismissRequest = { open = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
             val state by viewModel.recap.collectAsStateWithLifecycle(null)
             val data = state
             when {
