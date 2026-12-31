@@ -423,6 +423,16 @@ class YouTubeMusicProvider
             }.getOrNull()
         }
 
+        suspend fun appendToPlaylist(
+            browseId: String,
+            tracks: List<Track>,
+        ): Boolean {
+            check(isSignedIn)
+            val edit = com.clibeats.data.provider.dto.PlaylistEdit.create(browseId, tracks)
+            val response = api.editPlaylist(edit) as? kotlinx.serialization.json.JsonObject
+            return response?.get("status") == kotlinx.serialization.json.JsonPrimitive("STATUS_SUCCEEDED")
+        }
+
         /** Fetches the signed-in user's YouTube Music playlists (Liked Music + personal/saved playlists). */
         suspend fun likedPlaylists(): List<HomeItem.Collection>? {
             if (!isSignedIn) return null
