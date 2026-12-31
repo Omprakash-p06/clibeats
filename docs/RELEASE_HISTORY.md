@@ -1,3 +1,17 @@
+# CLIBeats 2.20.0 — Release Notes
+
+**Android 8.0 and newer** · **Download** `CLIBeats-v2.20.0.apk` · **Verify** `SHA256SUMS.txt`
+
+This update brought local and online music into one search, improved playback stall recovery on unreliable connections, and added more control over artwork, gestures, and sound.
+
+- **Playback recovery & network resilience:** Smaller network requests, cache recovery on stalls, and automatic retry after connectivity improves while keeping loaded results visible.
+- **Lyrics & sound:** Prefers syllable timing, then line timing, then plain text; automatic high-precision audio processing on compatible devices with source vs. output details in the quality panel.
+- **Artwork, feedback & gestures:** Motion covers with blurred Now Playing background, Undo-capable action notices, two-stage drag swipe gestures, and volume boost up to 200%.
+
+Thanks to @Omprakash-p06 for the playback stall investigation and recovery work in #49.
+
+---
+
 # CLIBeats v2.15.0 — Release Notes
 
 **Android 8.0+ (API 26+)** · **Download** `CLIBeats-v2.15.0.apk` · **Verify** `SHA256SUMS.txt`
