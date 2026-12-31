@@ -54,4 +54,16 @@
     <string name="recap_saved_one">Card saved to Pictures/CLIBeats</string>
     <string name="recap_saved_all">All cards saved to Pictures/CLIBeats</string>
     <string name="recap_save_failed">Could not save the card</string>
+    <string name="recap_tagline_detail">%1$s · %2$s</string>
+    <string name="recap_mood_vibe">Mood &amp; vibe</string>
+    <string name="recap_mood_early">Morning Focus</string>
+    <string name="recap_mood_day">Midday Momentum</string>
+    <string name="recap_mood_golden">Golden Hour</string>
+    <string name="recap_mood_night">Late-Night Drift</string>
+    <string name="recap_style_repeat">On-Repeat Loyalist</string>
+    <string name="recap_style_explorer">Sound Explorer</string>
+    <string name="recap_style_curator">Mood Curator</string>
+    <string name="recap_tracks_hint">Top 5 of %2$,d tracks in %1$d</string>
+    <string name="recap_artists_hint">Top 5 of %2$,d artists in %1$d</string>
+    <string name="recap_rhythm_detail">Daily rhythm · %1$s · %2$s</string>
 </resources>

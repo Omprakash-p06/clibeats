@@ -82,8 +82,20 @@ internal fun RecapCard(
             ) {
                 when (page) {
                     0 -> SummaryPage(recap)
-                    1 -> RankingPage(R.string.recap_tracks, recap.songs, TrackPalette, recap.year)
-                    2 -> RankingPage(R.string.recap_artists, recap.artists, ArtistPalette, recap.year)
+                    1 ->
+                        RankingPage(
+                            R.string.recap_tracks,
+                            stringResource(R.string.recap_tracks_hint, recap.year, recap.songs.size),
+                            recap.songs,
+                            TrackPalette,
+                        )
+                    2 ->
+                        RankingPage(
+                            R.string.recap_artists,
+                            stringResource(R.string.recap_artists_hint, recap.year, recap.artists.size),
+                            recap.artists,
+                            ArtistPalette,
+                        )
                     else -> RhythmPage(recap)
                 }
                 Footer(recap.year, page)
@@ -180,7 +192,12 @@ private fun Footer(
 private fun ColumnScope.SummaryPage(recap: Recap) {
     val activity = recap.activity
     val locale = Locale.getDefault()
-    Header(stringResource(R.string.recap_my_year, recap.year), stringResource(R.string.recap_tagline))
+    val mood = stringResource(listenerMood(activity))
+    val style = stringResource(listeningStyle(recap))
+    Header(
+        stringResource(R.string.recap_my_year, recap.year),
+        stringResource(R.string.recap_tagline_detail, mood, style),
+    )
     Row(Modifier.fillMaxWidth().weight(1.5f), Arrangement.spacedBy(rdp(10f))) {
         Tile(Lime, 1, Modifier.weight(1.65f).fillMaxHeight()) {
             Label(stringResource(R.string.recap_plays_label), Ink)
@@ -221,21 +238,19 @@ private fun ColumnScope.SummaryPage(recap: Recap) {
         Label(stringResource(R.string.recap_top_track), Muted)
         Headline(recap.songs.firstOrNull()?.name.orEmpty(), Color.White, 22f, maxLines = 2)
         Spacer(Modifier.weight(1f))
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Label(stringResource(R.string.recap_power_level), Muted)
-            Headline(stringResource(listenerType(activity)), Lime, 19f)
-        }
+        Label(stringResource(R.string.recap_mood_vibe), Muted)
+        Headline("$mood · ${stringResource(listenerType(activity))}", Lime, 16f)
     }
 }
 
 @Composable
 private fun ColumnScope.RankingPage(
     title: Int,
+    subtitle: String,
     list: List<Ranking>,
     palette: List<Color>,
-    year: Int,
 ) {
-    Header(stringResource(title), stringResource(R.string.recap_ranking_hint, year))
+    Header(stringResource(title), subtitle)
     val top = list.firstOrNull()
     Tile(palette[0], 1, Modifier.fillMaxWidth().weight(2.2f)) {
         Label("#1", Ink)
@@ -267,7 +282,12 @@ private fun ColumnScope.RankingPage(
 @Composable
 private fun ColumnScope.RhythmPage(recap: Recap) {
     val activity = recap.activity
-    Header(stringResource(R.string.recap_rhythm), stringResource(R.string.recap_rhythm_hint))
+    val mood = stringResource(listenerMood(activity))
+    val style = stringResource(listeningStyle(recap))
+    Header(
+        stringResource(R.string.recap_rhythm),
+        stringResource(R.string.recap_rhythm_detail, mood, style),
+    )
     Tile(Lime, 1, Modifier.fillMaxWidth().weight(1.6f)) {
         Label(stringResource(R.string.recap_busiest_hour), Ink)
         val hour = activity.busiestHour

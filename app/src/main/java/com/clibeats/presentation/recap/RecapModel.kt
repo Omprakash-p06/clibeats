@@ -114,7 +114,29 @@ internal fun listenerType(activity: Activity): Int =
         else -> R.string.recap_type_night
     }
 
+@StringRes
+internal fun listenerMood(activity: Activity): Int =
+    when (activity.busiestHour) {
+        in EARLY_HOURS -> R.string.recap_mood_early
+        in DAY_HOURS -> R.string.recap_mood_day
+        in EVENING_HOURS -> R.string.recap_mood_golden
+        else -> R.string.recap_mood_night
+    }
+
+@StringRes
+internal fun listeningStyle(recap: Recap): Int {
+    val tracks = recap.songs.size.coerceAtLeast(1)
+    return when {
+        recap.plays >= STYLE_MIN_PLAYS && recap.plays / tracks >= REPEAT_THRESHOLD -> R.string.recap_style_repeat
+        recap.artists.size >= EXPLORER_ARTISTS -> R.string.recap_style_explorer
+        else -> R.string.recap_style_curator
+    }
+}
+
 private const val LONG_STREAK = 14
+private const val STYLE_MIN_PLAYS = 20
+private const val REPEAT_THRESHOLD = 6
+private const val EXPLORER_ARTISTS = 40
 private val EARLY_HOURS = 5..10
 private val DAY_HOURS = 11..16
 private val EVENING_HOURS = 17..21
