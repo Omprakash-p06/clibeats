@@ -24,7 +24,8 @@ android {
         // CI passes -PversionName=1.2.3 -PversionCode=10203 from the git tag (major*10000 + minor*100 + patch).
         versionCode = providers.gradleProperty("versionCode").orElse("30100").get().toInt()
         versionName = providers.gradleProperty("versionName").orElse("3.1.0").get()
-        val usageUrl = providers.environmentVariable("CLIBEATS_USAGE_URL").orNull.orEmpty()
+        val usageUrl = providers.environmentVariable("CLIBEATS_USAGE_URL")
+            .orElse("https://clibeats-activity.clibeats-activity.workers.dev").get()
         require(usageUrl.isEmpty() || usageUrl.matches(Regex("https://[A-Za-z0-9.-]+")))
         buildConfigField("String", "USAGE_URL", "\"$usageUrl\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

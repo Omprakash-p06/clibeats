@@ -45,11 +45,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node .github/scripts/download-stats.mjs "${{ github.repository }}" stats-out
 
-      - name: Publish previous UTC day of participating installs
-        env:
-          CLIBEATS_USAGE_URL: ${{ vars.CLIBEATS_USAGE_URL }}
-        run: node .github/scripts/activity.mjs
-
       - name: Commit if anything changed
         working-directory: stats-out
         run: |
