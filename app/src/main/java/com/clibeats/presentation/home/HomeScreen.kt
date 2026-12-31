@@ -230,6 +230,10 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(10.dp))
         }
 
+        item(key = "year_recap", contentType = "recap") {
+            com.clibeats.presentation.recap.RecapRoute()
+        }
+
         // 3. Recently played (from history): 6 tiles in 3-col Small Grid so both rows fill evenly; 4 otherwise.
         val displayedRecent =
             recentlyPlayed.take(

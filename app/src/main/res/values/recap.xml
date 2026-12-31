@@ -1,0 +1,17 @@
+<resources>
+    <string name="recap_open">Replay %1$d · Your year in music</string>
+    <string name="recap_loading">Reading listening history…</string>
+    <string name="recap_empty">No saved plays for %1$d · Close</string>
+    <string name="recap_failed">Could not read history · Close</string>
+    <string name="recap_brand">CLIBeats  /  %1$d</string>
+    <string name="recap_close">Close</string>
+    <string name="recap_next">Next →</string>
+    <string name="recap_replay">Replay ↺</string>
+    <string name="recap_total">Your year on repeat.</string>
+    <string name="recap_tracks">Top tracks</string>
+    <string name="recap_artists">Top artists</string>
+    <string name="recap_counts">%1$d tracks  ·  %2$d artists</string>
+    <string name="recap_plays">%1$,d plays</string>
+    <string name="recap_source">From history saved on this device</string>
+    <string name="recap_position">%1$02d / %2$02d</string>
+</resources>
