@@ -3,4 +3,9 @@
     <string name="cloud_added">Added to %1$s on YouTube Music</string>
     <string name="cloud_denied">YouTube Music could not confirm the edit. Check your connection and playlist permissions.</string>
     <string name="cloud_unavailable">Could not load YouTube Music playlists. Reopen to retry.</string>
+    <string name="destination">Download to %1$s</string>
+    <string name="internal_storage">App storage</string>
+    <string name="folder_explain">New downloads in a chosen folder also appear in Local music. Removing downloads from CLIBeats leaves those files in place.</string>
+    <string name="folder_denied">Choose a folder that allows reading and writing.</string>
+    <string name="choose_folder">Choose download folder</string>
 </resources>

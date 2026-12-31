@@ -27,6 +27,7 @@ object DownloadModule {
         onlineLyrics: dagger.Lazy<com.clibeats.data.lyrics.online.OnlineLyricsRepository>,
         covers: com.clibeats.data.download.DownloadCovers,
         exporter: DownloadExporter,
+        folder: com.clibeats.data.download.DownloadFolder,
     ): TrackDownloadManager =
         TrackDownloadManager(
             context = context,
@@ -36,5 +37,6 @@ object DownloadModule {
             onlineLyrics = onlineLyrics,
             covers = covers,
             exporter = exporter,
+            folder = folder,
         )
 }

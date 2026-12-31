@@ -304,6 +304,15 @@ class SettingsViewModel
             playbackDndController?.sync()
         }
 
+        val downloadTree = appPreferences.downloadTree
+
+        fun chooseDownloadFolder(tree: Uri?) {
+            viewModelScope.launch {
+                appPreferences.setDownloadTree(tree?.toString())
+                if (tree != null) scanAllFolders()
+            }
+        }
+
         val localMusicFolders: StateFlow<List<String>> =
             appPreferences.localMusicTreeUris
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())

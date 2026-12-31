@@ -1,5 +1,5 @@
 // ForbiddenImport: data-layer self-imports are legitimate
-@file:Suppress("ForbiddenImport", "TooGenericExceptionCaught", "LongParameterList", "TooManyFunctions")
+@file:Suppress("ForbiddenImport", "TooGenericExceptionCaught", "LongParameterList", "TooManyFunctions", "LargeClass")
 @file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 
 package com.clibeats.data.download
@@ -58,6 +58,7 @@ class TrackDownloadManager
         /** Keeps each downloaded song's cover with it (safe from clearing the cover cache). */
         private val covers: DownloadCovers? = null,
         private val exporter: DownloadExporter? = null,
+        private val folder: DownloadFolder? = null,
     ) {
         constructor(
             context: Context,
@@ -136,7 +137,7 @@ class TrackDownloadManager
         fun getTotalDownloadedSizeBytes(): Flow<Long> = store.getTotalDownloadedSizeBytes()
 
         fun downloadTrack(track: Track) {
-            if (activeJobs[track.id]?.isActive == true) return
+            if (activeJobs[track.id]?.isActive == true || pending.containsKey(track.id)) return
             trackTitles[track.id] = track.title
             activeJobs.remove(track.id)?.cancel()
             pending[track.id] = track
@@ -166,6 +167,9 @@ class TrackDownloadManager
                 }
             } finally {
                 if (pending.remove(track.id) != null) publishPending()
+                if (pending.isEmpty() && folder?.destination() != null) {
+                    scope.launch { runCatching { folder?.refreshLibrary() } }
+                }
             }
         }
 
@@ -199,10 +203,24 @@ class TrackDownloadManager
             val chunksFile = store.chunksFile(hash)
             try {
                 store.existingDownload(track.id)?.let { existing ->
-                    updateStatus(track.id, DownloadStatus.Completed(existing))
+                    val status =
+                        if (existing.startsWith("content://")) {
+                            DownloadStatus.Completed(null, existing)
+                        } else {
+                            DownloadStatus.Completed(File(existing))
+                        }
+                    updateStatus(track.id, status)
                     onlineLyrics?.let { lyrics -> scope.launch { lyrics.get().prefetch(track) } }
                     keepCover(track)
                     return true
+                }
+
+                folder?.destination()?.let { tree ->
+                    folder.find(tree, track)?.let { found ->
+                        store.registerDocument(track, found)
+                        updateStatus(track.id, DownloadStatus.Completed(null, found.toString()))
+                        return true
+                    }
                 }
 
                 // Already streamed in full (and in high quality): copy it from the song cache, no download.
@@ -298,11 +316,20 @@ class TrackDownloadManager
             partFile: File,
             format: DownloadFormat,
         ): Boolean {
-            val file = store.saveCompleted(track, hash, partFile, format)
+            val tree = folder?.destination()
+            val completed =
+                if (tree == null) {
+                    DownloadStatus.Completed(store.saveCompleted(track, hash, partFile, format))
+                } else {
+                    val uri = folder.save(tree, track, partFile, format)
+                    store.registerDocument(track, uri)
+                    store.deletePartialFiles(hash)
+                    DownloadStatus.Completed(null, uri.toString())
+                }
             // Done as soon as the audio is saved. The file stays the untouched original: the app keeps the cover
             // and lyrics itself, and Export writes them into the copy it makes (waiting here for a lyrics and cover
             // lookup, then rewriting the whole file, made every download slower).
-            updateStatus(track.id, DownloadStatus.Completed(file))
+            updateStatus(track.id, completed)
             // The lyrics come along (looked up now, while online), so the song shows them offline too.
             onlineLyrics?.let { lyrics -> scope.launch { lyrics.get().prefetch(track) } }
             keepCover(track)

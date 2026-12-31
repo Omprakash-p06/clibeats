@@ -280,7 +280,7 @@ class TrackDownloadManagerTest {
 
             val finalStatus = awaitTerminalStatus(track.id)
             assertThat(finalStatus).isInstanceOf(DownloadStatus.Completed::class.java)
-            val file = (finalStatus as DownloadStatus.Completed).file
+            val file = requireNotNull((finalStatus as DownloadStatus.Completed).file)
             assertThat(file.name).endsWith(".webm")
             assertThat(file.readBytes()).isEqualTo(content)
             assertThat(ranges).hasSize(3)

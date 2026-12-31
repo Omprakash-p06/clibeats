@@ -343,7 +343,7 @@ class PlayerAdapter
                     if (track.id !in changed || index >= player.mediaItemCount) return@forEachIndexed
                     if (index != current) {
                         player.replaceMediaItem(index, track.toMediaItem())
-                    } else if (track.id in removed && PlayerMediaBridge.isFileItem(player.getMediaItemAt(index))) {
+                    } else if (track.id in removed && PlayerMediaBridge.isLocalMediaItem(player.currentMediaItem)) {
                         val position = player.currentPosition.coerceAtLeast(0L)
                         val playWhenReady = player.playWhenReady
                         player.replaceMediaItem(index, track.toMediaItem())

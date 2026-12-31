@@ -443,7 +443,9 @@ fun SettingsScreen(
                                 onBatterySaverChange = viewModel::setBatterySaver,
                             )
                         SettingsSection.GESTURES -> GesturesSettingsBlock(gesturesViewModel)
-                        SettingsSection.STORAGE ->
+                        SettingsSection.STORAGE -> {
+                            val folder by viewModel.downloadTree.collectAsStateWithLifecycle(null)
+                            DownloadDestination(folder, viewModel::chooseDownloadFolder)
                             StorageSettingsBlock(
                                 cacheUsage = cacheUsage,
                                 artworkCacheMb = artworkCacheMb,
@@ -468,6 +470,7 @@ fun SettingsScreen(
                                         onOpenDownloads = { section = SettingsSection.DOWNLOADS },
                                     ),
                             )
+                        }
                         SettingsSection.BACKUP ->
                             BackupSettingsBlock(
                                 lastBackupAt = lastBackupAt,

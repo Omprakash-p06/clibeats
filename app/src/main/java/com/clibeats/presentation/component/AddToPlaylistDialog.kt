@@ -1,4 +1,4 @@
-@file:Suppress("ktlint:standard:function-naming", "MatchingDeclarationName")
+@file:Suppress("ktlint:standard:function-naming", "MatchingDeclarationName", "ForbiddenImport")
 
 package com.clibeats.presentation.component
 

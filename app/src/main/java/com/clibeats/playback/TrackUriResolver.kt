@@ -73,6 +73,9 @@ class TrackUriResolver(
         return runBlocking {
             val downloads = downloadedTrackDao.takeUnless { recovery }
             downloads?.get()?.getById(trackId)?.let { entity ->
+                if (entity.filePath.startsWith("content://")) {
+                    return@runBlocking Uri.parse(entity.filePath) to emptyMap()
+                }
                 val file = File(entity.filePath)
                 if (file.isFile && file.canRead() && file.length() > 0L) {
                     return@runBlocking Uri.fromFile(file) to emptyMap()

@@ -10,7 +10,10 @@ sealed interface DownloadStatus {
 
     data class Downloading(val progressPercent: Int) : DownloadStatus
 
-    data class Completed(val file: File) : DownloadStatus
+    data class Completed(
+        val file: File?,
+        val document: String? = null,
+    ) : DownloadStatus
 
     data class Failed(val message: String) : DownloadStatus
 }
