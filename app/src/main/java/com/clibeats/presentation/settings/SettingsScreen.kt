@@ -397,12 +397,34 @@ fun SettingsScreen(
                                 onHideControlsChange = viewModel::setWaveformHideControls,
                             )
                         }
-                        SettingsSection.ACCOUNT ->
+                        SettingsSection.ACCOUNT -> {
                             AccountSettingsBlock(
                                 account = youTubeAccount,
                                 onSignedIn = viewModel::onYouTubeSignedIn,
                                 onSignOut = viewModel::signOutYouTube,
                             )
+                            viewModel.dailyUsage?.let { usage ->
+                                var enabled by remember { mutableStateOf(usage.enabled) }
+                                val endpoint = BuildConfig.USAGE_URL
+                                Text(
+                                    if (endpoint.isEmpty()) {
+                                        "Daily activity sharing is unavailable in this build."
+                                    } else {
+                                        "Share daily activity? After playback, send one empty request per UTC day " +
+                                            "to $endpoint for the public README count. The server sees your IP. " +
+                                            "No songs, account or device ID are sent. Turn off anytime."
+                                    },
+                                )
+                                androidx.compose.material3.Switch(
+                                    checked = enabled,
+                                    enabled = endpoint.isNotEmpty(),
+                                    onCheckedChange = {
+                                        usage.enabled = it
+                                        enabled = it
+                                    },
+                                )
+                            }
+                        }
                         SettingsSection.LOCAL_MUSIC ->
                             LocalLibrarySettingsBlock(
                                 localFolders = localFolders,

@@ -55,6 +55,7 @@ class SettingsViewModel
         private val notices: Notices = Notices(),
         private val youTubeAuthStore: com.clibeats.data.auth.YouTubeAuthStore? = null,
         private val youTubeMusicProvider: com.clibeats.data.provider.YouTubeMusicProvider? = null,
+        val dailyUsage: com.clibeats.data.repository.DailyUsage? = null,
         private val homeFeedRepository: com.clibeats.data.home.HomeFeedRepository? = null,
     ) : ViewModel() {
         val youTubeAccount: StateFlow<com.clibeats.data.auth.YouTubeAccountSession?> =

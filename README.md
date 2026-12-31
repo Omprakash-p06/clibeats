@@ -5,10 +5,11 @@
 # CLIBeats
 
 **A free, open-source Android music player with a terminal-inspired interface.**<br>
-Stream online or play your own lossless library — no ads, no accounts, no tracking.
+Stream online or play your own lossless library — no ads, optional sign-in, activity sharing off by default.
 
 [![Version](https://img.shields.io/badge/version-2.13.4-1DB954)](#)
 [![Downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FOmprakash-p06%2Fclibeats%2Fstats%2Fdownloads-badge.json)](#downloads)
+[![Daily active installs (opt-in)](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FOmprakash-p06%2Fclibeats%2Fstats%2Factivity-badge.json)](#privacy--legal)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com/)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-UI-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
@@ -369,9 +370,16 @@ logo/              # app logo (SVG source of the launcher icon + PNG)
 
 ## Privacy & Legal
 
-**Privacy.** CLIBeats is local-first: no CLIBeats account and no CLIBeats backend. Library, playlists, favourites,
+**Privacy.** CLIBeats works without a CLIBeats account. Library, playlists, favourites,
 queue and history are stored on the device. Online providers receive the requests needed to search and
-stream; their own policies apply.
+stream. Their own policies apply.
+
+**Daily activity is off by default.** When configured, Settings → Account lets you contribute to
+the README badge. After playback, the app sends one empty HTTPS request at most once per UTC day.
+The server sees your IP in transit. The collector stores only daily totals and publishes the previous
+day when at least ten requests arrived. No account, song or persistent identifier is sent. Turn it
+off at any time to stop future reports. This estimates participating active installs. Offline use,
+reinstalls and automated requests can affect the number. [Collector and privacy rules](docs/adr/ADR-010-beta-telemetry-privacy.md).
 
 **Legal.** CLIBeats does not host or provide music. Availability depends on the selected provider. Users are
 responsible for complying with providers' terms of service and copyright law in their jurisdiction.
