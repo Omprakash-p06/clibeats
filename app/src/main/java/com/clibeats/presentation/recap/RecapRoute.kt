@@ -2,7 +2,11 @@
 
 package com.clibeats.presentation.recap
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -11,6 +15,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -19,6 +27,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.clibeats.R
 import com.clibeats.data.local.dao.HistoryDao
 import com.clibeats.presentation.component.TuiButton
+import com.clibeats.presentation.theme.AccentColor
+import com.clibeats.presentation.theme.CliBeatsBackgroundDark
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
@@ -27,6 +37,10 @@ import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
+
+internal fun isRecapSeason(date: LocalDate): Boolean {
+    return date.monthValue == 12 || (date.monthValue == 1 && date.dayOfMonth <= 7)
+}
 
 internal data class Ranking(
     val name: String,
@@ -71,7 +85,31 @@ internal class RecapViewModel
 @Composable
 internal fun RecapRoute(viewModel: RecapViewModel = hiltViewModel()) {
     var open by rememberSaveable { mutableStateOf(false) }
-    TuiButton(stringResource(R.string.recap_open, viewModel.year), Modifier.fillMaxWidth()) { open = true }
+    if (isRecapSeason(LocalDate.now())) {
+        Column(
+            Modifier.fillMaxWidth()
+                .padding(bottom = 14.dp)
+                .background(AccentColor.LIME.color)
+                .clickable(role = Role.Button) { open = true }
+                .padding(20.dp),
+        ) {
+            Text(
+                stringResource(R.string.recap_brand, viewModel.year),
+                color = CliBeatsBackgroundDark,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                stringResource(R.string.recap_banner, viewModel.year),
+                color = CliBeatsBackgroundDark,
+                fontSize = 28.sp,
+                lineHeight = 32.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        }
+    } else {
+        TuiButton(stringResource(R.string.recap_open, viewModel.year), Modifier.fillMaxWidth()) { open = true }
+    }
     if (open) {
         Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             val state by viewModel.recap.collectAsStateWithLifecycle(null)

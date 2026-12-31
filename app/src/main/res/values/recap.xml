@@ -1,4 +1,5 @@
 <resources>
+    <string name="recap_banner">Open your %1$d recap →</string>
     <string name="recap_open">Replay %1$d · Your year in music</string>
     <string name="recap_loading">Reading listening history…</string>
     <string name="recap_empty">No saved plays for %1$d · Close</string>
