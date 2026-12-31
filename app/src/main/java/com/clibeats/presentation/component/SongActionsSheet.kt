@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -187,6 +189,7 @@ private fun SongActionsMainContent(
     onOpenArtist: (String) -> Unit,
     onOpenAlbum: () -> Unit,
 ) {
+    val context = LocalContext.current
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -227,6 +230,11 @@ private fun SongActionsMainContent(
     }
     SheetAction(Icons.Outlined.FavoriteBorder, "Add to favorites") {
         actions.favorite(track)
+        onPicked(track)
+        onDismiss()
+    }
+    SheetAction(Icons.Outlined.Share, "Share") {
+        shareTrack(context, track)
         onPicked(track)
         onDismiss()
     }

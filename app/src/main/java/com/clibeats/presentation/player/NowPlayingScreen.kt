@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOne
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
@@ -109,6 +110,7 @@ import com.clibeats.domain.model.RepeatMode
 import com.clibeats.domain.model.Track
 import com.clibeats.presentation.component.AddToPlaylistDialog
 import com.clibeats.presentation.component.HintedControl
+import com.clibeats.presentation.component.shareTrack
 import com.clibeats.presentation.layout.playingFromLabel
 import com.clibeats.presentation.theme.CliBeatsAccent
 import com.clibeats.presentation.theme.CliBeatsBackground
@@ -744,7 +746,8 @@ fun NowPlayingScreen(
                         },
                     )
 
-                    // ── Bottom actions: sleep timer · queue · add to playlist · favourite ──
+                    // ── Bottom actions: sleep timer · lyrics · queue · add to playlist · share · favourite ──
+                    val shareContext = LocalContext.current
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(bottom = layout.bottomRowBottomPadding),
                         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -793,6 +796,16 @@ fun NowPlayingScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.PlaylistAdd,
                                 contentDescription = "Add to playlist",
+                                tint = CliBeatsTextSecondary,
+                            )
+                        }
+                        IconButton(
+                            onClick = { track?.let { shareTrack(shareContext, it) } },
+                            enabled = track != null,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = "Share song",
                                 tint = CliBeatsTextSecondary,
                             )
                         }
