@@ -26,4 +26,32 @@
     </plurals>
     <string name="recap_source">From history saved on this device</string>
     <string name="recap_position">%1$02d / %2$02d</string>
+    <string name="recap_my_year">My %1$d</string>
+    <string name="recap_tagline">Your CLIBeats year, in numbers</string>
+    <string name="recap_plays_label">Plays</string>
+    <string name="recap_plays_unit">plays</string>
+    <string name="recap_streak_label">Streak</string>
+    <string name="recap_days_in_row">days in a row</string>
+    <string name="recap_best_month">Best month</string>
+    <string name="recap_best_day">Best day</string>
+    <string name="recap_artists_label">Artists</string>
+    <string name="recap_tracks_label">Tracks</string>
+    <string name="recap_top_track">Top track</string>
+    <string name="recap_power_level">Listener type</string>
+    <string name="recap_ranking_hint">Most played in %1$d</string>
+    <string name="recap_rhythm">When you listen</string>
+    <string name="recap_rhythm_hint">Your daily rhythm</string>
+    <string name="recap_busiest_hour">Busiest hour</string>
+    <string name="recap_active_days">Active days</string>
+    <string name="recap_per_day">Plays per active day</string>
+    <string name="recap_type_streak">Marathoner</string>
+    <string name="recap_type_early">Early Bird</string>
+    <string name="recap_type_day">Daytime Dreamer</string>
+    <string name="recap_type_golden">Golden Hour</string>
+    <string name="recap_type_night">Night Owl</string>
+    <string name="recap_save_card">Save card</string>
+    <string name="recap_save_all">Save all</string>
+    <string name="recap_saved_one">Card saved to Pictures/CLIBeats</string>
+    <string name="recap_saved_all">All cards saved to Pictures/CLIBeats</string>
+    <string name="recap_save_failed">Could not save the card</string>
 </resources>
