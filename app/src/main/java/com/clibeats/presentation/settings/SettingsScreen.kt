@@ -330,9 +330,9 @@ fun SettingsScreen(
                         theme = "${themePalette.displayName} \u00b7 ${uiState.themeMode.displayName}",
                         accent = uiState.accentColor.displayName,
                         account =
-                            youTubeAccount?.let { acc ->
-                                "Signed in · ${acc.accountName ?: acc.accountHandle ?: "YouTube Music"}"
-                            } ?: "YouTube Music · sync playlists & avoid rate limits",
+                            youTubeAccount?.let {
+                                "Signed in as ${it.accountName ?: it.accountHandle ?: "YouTube Music"}"
+                            } ?: "Not signed in \u00b7 sync likes & playlists",
                         localMusic = localMusicSummary(localFolders.size, localTrackCount),
                         gestures =
                             "Right: ${gestures.songSwipeRight.short()} \u00b7 " +
@@ -584,13 +584,7 @@ private fun SettingsList(
             rows =
                 listOf(
                     {
-                        val title =
-                            if (summary.account.startsWith("Signed in")) {
-                                "Google Account"
-                            } else {
-                                "Sign in with Google"
-                            }
-                        SettingsNavRow(Icons.Outlined.AccountCircle, title, summary.account) {
+                        SettingsNavRow(Icons.Outlined.AccountCircle, "YouTube Music (Google)", summary.account) {
                             onOpen(SettingsSection.ACCOUNT)
                         }
                     },

@@ -90,9 +90,9 @@ internal fun AccountSettingsBlock(
     }
     if (confirmSignOut) {
         CliConfirmDialog(
-            command = "auth --logout google",
+            command = "auth --logout youtube-music",
             message =
-                "Sign out of your Google / YouTube Music account? Your local playlists, favorites, " +
+                "Sign out of YouTube Music (Google account)? Your local playlists, favorites, " +
                     "and downloads stay untouched.",
             confirmLabel = "Sign out",
             onConfirm = onSignOut,
@@ -100,7 +100,7 @@ internal fun AccountSettingsBlock(
         )
     }
 
-    SettingsPanel(label = if (account != null) "Google Account" else "Sign in with Google") {
+    SettingsPanel(label = "YouTube Music · Google") {
         if (account != null) {
             SignedInAccountContent(
                 account = account,
@@ -209,8 +209,9 @@ private fun SignedOutAccountContent(
     Spacer(Modifier.height(4.dp))
     Text(
         text =
-            "Connect your Google account for YouTube Music. Your session stays encrypted locally on " +
-                "this device only — we never see your password or collect any personal data.",
+            "Sign in to YouTube Music using your Google account to sync playlists, unlock " +
+                "256 kbps Premium audio, and avoid rate limits. Your session stays encrypted " +
+                "locally on this device only — we never see your password or collect any data.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -251,7 +252,12 @@ fun GoogleSignInBenefitsDialog(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = if (isStartupPrompt) "> clibeats v3.0 · auth --google" else "> auth --google --info",
+                text =
+                    if (isStartupPrompt) {
+                        "> clibeats v3.0 · auth --youtube-music"
+                    } else {
+                        "> auth --youtube-music --info"
+                    },
                 style = MaterialTheme.typography.labelMedium,
                 color = accent,
             )
@@ -259,9 +265,9 @@ fun GoogleSignInBenefitsDialog(
             Text(
                 text =
                     if (isStartupPrompt) {
-                        "Sign in with Google for the best CLIBeats experience (optional):"
+                        "Sign in to YouTube Music with Google for the best CLIBeats experience (optional):"
                     } else {
-                        "Why signing in with Google is recommended:"
+                        "Why signing in to YouTube Music with Google is recommended:"
                     },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -351,24 +357,10 @@ private fun GoogleYouTubeMusicHeader() {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
-            modifier =
-                Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(GOOGLE_BLUE.copy(alpha = 0.16f))
-                    .border(1.dp, GOOGLE_BLUE, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "G",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = GOOGLE_BLUE,
-            )
-        }
+        YouTubeMusicMark(size = 32.dp)
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Sign in with Google",
+                text = "YouTube Music",
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -378,9 +370,23 @@ private fun GoogleYouTubeMusicHeader() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                YouTubeMusicMark(size = 14.dp)
+                Box(
+                    modifier =
+                        Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(GOOGLE_BLUE.copy(alpha = 0.16f))
+                            .border(1.dp, GOOGLE_BLUE, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "G",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = GOOGLE_BLUE,
+                    )
+                }
                 Text(
-                    text = "For YouTube Music",
+                    text = "Sign in with Google",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

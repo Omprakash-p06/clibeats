@@ -50,7 +50,7 @@ enum class SettingsSection(
     val title: String,
 ) {
     APPEARANCE("Appearance"),
-    ACCOUNT("Google Account"),
+    ACCOUNT("Account"),
     LOCAL_MUSIC("Local music"),
     STREAMING("Playback & quality"),
     GESTURES("Gestures"),
