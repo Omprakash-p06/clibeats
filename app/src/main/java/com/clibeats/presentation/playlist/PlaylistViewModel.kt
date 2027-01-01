@@ -514,15 +514,32 @@ class PlaylistViewModel
             _selectedPlaylistId.value = DOWNLOADED_ID
         }
 
-        fun removeFromDownloaded(track: Track) {
+        fun removeFromDownloaded(
+            track: Track,
+            deleteFile: Boolean = true,
+        ) {
             viewModelScope.launch {
-                notices.confirm("Removed download") { downloadManager?.deleteDownload(track.id) }
+                val msg = if (deleteFile) "Deleted download" else "Removed from Downloaded · file kept"
+                notices.confirm(msg) {
+                    if (deleteFile) {
+                        downloadManager?.deleteDownload(track.id)
+                    } else {
+                        downloadManager?.deleteDownload(track.id, deleteFile = false)
+                    }
+                }
             }
         }
 
-        fun clearAllDownloaded() {
+        fun clearAllDownloaded(deleteFiles: Boolean = true) {
             viewModelScope.launch {
-                notices.confirm("Downloads cleared") { downloadManager?.deleteAllDownloads() }
+                val msg = if (deleteFiles) "Deleted all downloads" else "Cleared Downloaded list · files kept"
+                notices.confirm(msg) {
+                    if (deleteFiles) {
+                        downloadManager?.deleteAllDownloads()
+                    } else {
+                        downloadManager?.deleteAllDownloads(deleteFiles = false)
+                    }
+                }
             }
         }
 

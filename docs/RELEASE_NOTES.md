@@ -8,8 +8,9 @@
 
 ## Local library & downloads
 
-- **Accurate, faster rescan:** Externally deleted files (including from `Downloads/CLIBeats` and MediaStore) are reliably pruned on rescan, even when another configured folder is unavailable. Incremental rescan, MediaStore metadata fast-path, higher parallelism, and content-addressed album cover deduplication keep rescans sub-second for 100+ tracks.
-- **Native M4A (AAC) & Opus export:** Exports both Opus (`.opus`) and AAC (`.m4a`) streams losslessly with full title, artist, album, cover art, and synced/plain lyrics embedded.
+- **One simple download folder (`Music/CLIBeats`):** Every download saves straight into `Internal Storage/Music/CLIBeats/` as a lossless `.opus` or `.m4a` file with title, artist, album, cover art, and synced/syllable lyrics built in — no manual export or folder pickers needed. Downloads automatically appear in both **Library → Downloaded** and **Library → Local → Folders → CLIBeats**, and older private app-storage downloads migrate automatically on launch.
+- **Two-option download removal:** Removing a download (single song or Remove All) lets you choose **Remove from Downloaded only** (keeps the audio file in `Music/CLIBeats` / Local Music) or **Delete file from phone** (removes from Downloaded and deletes the file).
+- **Accurate, faster rescan:** Externally deleted files (including from `Music/CLIBeats` and MediaStore) are reliably pruned on rescan, even when another configured folder is unavailable. Incremental rescan, MediaStore metadata fast-path, higher parallelism, and content-addressed album cover deduplication keep rescans sub-second for 100+ tracks.
 - **Deleted download fallback:** Going back to a deleted downloaded or local song now automatically resolves and plays its matched online YouTube Music equivalent instead of failing.
 
 ## Library, History & Charts

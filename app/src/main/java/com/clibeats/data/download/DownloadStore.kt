@@ -5,6 +5,7 @@ package com.clibeats.data.download
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import com.clibeats.data.local.dao.DownloadedSongItem
 import com.clibeats.data.local.dao.DownloadedTrackDao
 import com.clibeats.data.local.dao.SongDao
@@ -67,18 +68,49 @@ class DownloadStore
         ) {
             val size = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
             require(size != null && size != 0L)
+            registerMusicFile(
+                track = track,
+                pathOrUri = uri.toString(),
+                sizeBytes = size.coerceAtLeast(0),
+                mimeType = context.contentResolver.getType(uri) ?: "audio/*",
+            )
+        }
+
+        suspend fun registerMusicFile(
+            track: Track,
+            pathOrUri: String,
+            sizeBytes: Long,
+            mimeType: String,
+        ) {
             val stored = songDao.getById(track.id)
-            songDao.upsert(track.toEntity(stored?.localPath, stored?.cachedAt))
+            val entity = track.toEntity(stored?.localPath, stored?.cachedAt)
+            songDao.upsert(
+                if (entity.artworkUrl.isNullOrBlank()) entity.copy(artworkUrl = stored?.artworkUrl) else entity,
+            )
             downloadedTrackDao.insert(
                 DownloadedTrackEntity(
-                    track.id,
-                    uri.toString(),
-                    size.coerceAtLeast(0),
-                    System.currentTimeMillis(),
-                    context.contentResolver.getType(uri) ?: "audio/*",
+                    songId = track.id,
+                    filePath = pathOrUri,
+                    sizeBytes = sizeBytes.coerceAtLeast(0L),
+                    downloadedAt = System.currentTimeMillis(),
+                    mimeType = mimeType,
                 ),
             )
         }
+
+        /** Returns older private app-storage downloads eligible for migration to Music/CLIBeats. */
+        suspend fun legacyAppStorageDownloads(): List<Pair<Track, File>> =
+            withContext(Dispatchers.IO) {
+                downloadedTrackDao.getAll().mapNotNull { entity ->
+                    if (entity.filePath.startsWith("content://")) return@mapNotNull null
+                    val file = File(entity.filePath)
+                    if (file.parentFile != downloadsDir || !file.isFile || file.length() <= 0L) {
+                        return@mapNotNull null
+                    }
+                    val track = songDao.getById(entity.songId)?.toDomain() ?: return@mapNotNull null
+                    track to file
+                }
+            }
 
         suspend fun isTrackDownloaded(songId: String): Boolean =
             withContext(Dispatchers.IO) {
@@ -230,17 +262,44 @@ class DownloadStore
             chunksFile(hash).delete()
         }
 
-        suspend fun deleteTrackRecordAndFiles(trackId: String) {
+        suspend fun deleteTrackRecordAndFiles(
+            trackId: String,
+            deleteFile: Boolean = true,
+        ) {
             val entity = downloadedTrackDao.getById(trackId)
             downloadedTrackDao.deleteById(trackId)
-            entity?.takeUnless { it.filePath.startsWith("content://") }?.let { File(it.filePath).delete() }
             val hash = hashFor(trackId)
-            downloadsDir.listFiles { _, name -> name.startsWith(hash) }?.forEach { it.delete() }
+            if (deleteFile) {
+                deleteStoredTarget(entity?.filePath)
+                downloadsDir.listFiles { _, name -> name.startsWith(hash) }?.forEach { it.delete() }
+            } else {
+                deletePartialFiles(hash)
+            }
         }
 
-        suspend fun deleteAllRecordsAndFiles() {
+        suspend fun deleteAllRecordsAndFiles(deleteFiles: Boolean = true) {
+            val existing = downloadedTrackDao.getAll()
             downloadedTrackDao.deleteAll()
-            downloadsDir.listFiles()?.forEach { it.delete() }
+            if (deleteFiles) {
+                existing.forEach { deleteStoredTarget(it.filePath) }
+                downloadsDir.listFiles()?.forEach { it.delete() }
+            } else {
+                downloadsDir.listFiles { _, name -> name.endsWith(".part") || name.endsWith(".chunks") }
+                    ?.forEach { it.delete() }
+            }
+        }
+
+        private fun deleteStoredTarget(pathOrUri: String?) {
+            if (pathOrUri.isNullOrBlank()) return
+            if (pathOrUri.startsWith("content://")) {
+                val uri = Uri.parse(pathOrUri)
+                val deleted = runCatching { context.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+                if (!deleted) {
+                    runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
+                }
+            } else {
+                runCatching { File(pathOrUri).delete() }
+            }
         }
 
         suspend fun removeLeftovers() {

@@ -34,6 +34,7 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import java.io.File
 
+@Suppress("LargeClass")
 class TrackDownloadManagerTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -315,6 +316,35 @@ class TrackDownloadManagerTest {
                 withTimeout(5_000L) { manager.pendingTracks.first { it.isEmpty() } }
             }
             assertThat(maxRunning.get()).isAtMost(TrackDownloadManager.PARALLEL_DOWNLOADS)
+        }
+
+    @Test
+    fun `deleteDownload respects deleteFile flag to either keep or remove the audio file`() =
+        runTest {
+            val keptFile =
+                File(tempFolder.root, "Music/CLIBeats/keep.opus").apply {
+                    parentFile?.mkdirs()
+                    writeBytes(byteArrayOf(1, 2, 3, 4))
+                }
+            val deletedFile =
+                File(tempFolder.root, "Music/CLIBeats/delete.opus").apply {
+                    parentFile?.mkdirs()
+                    writeBytes(byteArrayOf(5, 6, 7, 8))
+                }
+            whenever(downloadedTrackDao.getById("keep_id")).thenReturn(
+                DownloadedTrackEntity("keep_id", keptFile.absolutePath, 4L, 1L, "audio/ogg"),
+            )
+            whenever(downloadedTrackDao.getById("del_id")).thenReturn(
+                DownloadedTrackEntity("del_id", deletedFile.absolutePath, 4L, 1L, "audio/ogg"),
+            )
+
+            manager.deleteDownload("keep_id", deleteFile = false)
+            verify(downloadedTrackDao).deleteById("keep_id")
+            assertThat(keptFile.exists()).isTrue()
+
+            manager.deleteDownload("del_id", deleteFile = true)
+            verify(downloadedTrackDao).deleteById("del_id")
+            assertThat(deletedFile.exists()).isFalse()
         }
 
     private suspend fun awaitTerminalStatus(trackId: String): DownloadStatus? =

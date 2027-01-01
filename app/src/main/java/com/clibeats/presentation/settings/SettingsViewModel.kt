@@ -217,15 +217,32 @@ class SettingsViewModel
             (downloadManager?.getTotalDownloadedSizeBytes() ?: flowOf(0L))
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0L)
 
-        fun deleteDownload(songId: String) {
+        fun deleteDownload(
+            songId: String,
+            deleteFile: Boolean = true,
+        ) {
             viewModelScope.launch {
-                notices.confirm("Removed download") { downloadManager?.deleteDownload(songId) }
+                val msg = if (deleteFile) "Deleted download" else "Removed from Downloaded · file kept"
+                notices.confirm(msg) {
+                    if (deleteFile) {
+                        downloadManager?.deleteDownload(songId)
+                    } else {
+                        downloadManager?.deleteDownload(songId, deleteFile = false)
+                    }
+                }
             }
         }
 
-        fun clearAllDownloads() {
+        fun clearAllDownloads(deleteFiles: Boolean = true) {
             viewModelScope.launch {
-                notices.confirm("Downloads cleared") { downloadManager?.deleteAllDownloads() }
+                val msg = if (deleteFiles) "Deleted all downloads" else "Cleared Downloaded list · files kept"
+                notices.confirm(msg) {
+                    if (deleteFiles) {
+                        downloadManager?.deleteAllDownloads()
+                    } else {
+                        downloadManager?.deleteAllDownloads(deleteFiles = false)
+                    }
+                }
             }
         }
 

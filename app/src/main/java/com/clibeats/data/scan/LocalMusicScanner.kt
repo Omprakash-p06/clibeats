@@ -164,9 +164,18 @@ class LocalMusicScanner
                                 )
                             return@withLock existing.size
                         }
+                        // Always include CLIBeats downloads in Music/CLIBeats (no extra permission needed on API 29+).
+                        val cliBeatsTree = Uri.parse(CLIBEATS_DOWNLOADS_URI)
+                        val cliBeatsDocs = runCatching { queryMediaStoreMusic(onlyCliBeats = true) }.getOrNull()
+                        val allListings =
+                            if (!cliBeatsDocs.isNullOrEmpty()) {
+                                listings + (cliBeatsTree to Listing(cliBeatsDocs, emptyList()))
+                            } else {
+                                listings
+                            }
                         // Nested/overlapping folder picks list the same file twice; keep one.
                         val pairs =
-                            listings
+                            allListings
                                 .flatMap { (tree, listing) -> listing.audio.map { tree to it } }
                                 .distinctBy { it.second.documentId }
                         // Pass 1: publish newly discovered audio files immediately (only when new files exist).
@@ -232,7 +241,9 @@ class LocalMusicScanner
                                 existing.keys.filterNot { it in foundIds }
                             } else {
                                 // Prune missing songs belonging to trees that succeeded even if another tree failed.
-                                val succeededPrefixes = listings.mapNotNull { (tree, _) -> treeRootId(tree) }
+                                val succeededPrefixes =
+                                    listings.mapNotNull { (tree, _) -> treeRootId(tree) } +
+                                        listOfNotNull(CLIBEATS_DOWNLOADS_ROOT_ID.takeIf { cliBeatsDocs != null })
                                 existing.keys.filter { id ->
                                     id !in foundIds && succeededPrefixes.any { prefix -> belongsToTree(id, prefix) }
                                 }
@@ -371,7 +382,7 @@ class LocalMusicScanner
             return Listing(audio, playlists)
         }
 
-        private fun queryMediaStoreMusic(): List<AudioDoc> {
+        private fun queryMediaStoreMusic(onlyCliBeats: Boolean = false): List<AudioDoc> {
             val result = mutableListOf<AudioDoc>()
             val useRelPath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
@@ -409,7 +420,13 @@ class LocalMusicScanner
                         append(" AND ${MediaStore.Audio.Media.IS_TRASHED} = 0")
                     }
                 }
-            val args = if (useRelPath) arrayOf("Music/%", "Music") else arrayOf("%/Music/%")
+            val args =
+                when {
+                    onlyCliBeats && useRelPath -> arrayOf("Music/CLIBeats/%", "Music/CLIBeats")
+                    onlyCliBeats -> arrayOf("%/Music/CLIBeats/%")
+                    useRelPath -> arrayOf("Music/%", "Music")
+                    else -> arrayOf("%/Music/%")
+                }
             context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 projection,
@@ -694,6 +711,8 @@ class LocalMusicScanner
             /** Sentinel URI representing Android's default `Internal Storage / Music` folder via MediaStore. */
             const val DEFAULT_MUSIC_URI = "clibeats://default-music"
             private const val DEFAULT_MUSIC_ROOT_ID = "primary:Music"
+            private const val CLIBEATS_DOWNLOADS_URI = "clibeats://downloads-music"
+            private const val CLIBEATS_DOWNLOADS_ROOT_ID = "primary:Music/CLIBeats"
             private const val MAX_PLAYLIST_WALK_DEPTH = 6
             private const val MEDIA_COL_ID = 0
             private const val MEDIA_COL_NAME = 1

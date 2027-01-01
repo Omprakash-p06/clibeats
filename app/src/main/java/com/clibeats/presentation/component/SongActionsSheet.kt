@@ -311,7 +311,7 @@ private fun ArtistPickerContent(
     }
 }
 
-@Suppress("FunctionNaming")
+@Suppress("FunctionNaming", "LongMethod")
 @Composable
 private fun DownloadActionRow(
     track: Track,
@@ -323,6 +323,24 @@ private fun DownloadActionRow(
     val downloads by actions.downloads.collectAsStateWithLifecycle()
     val downloadStatus = downloads[track.id]
     val isDownloaded = track.id in downloadedIds
+    var showRemoveChoice by remember(track.id) { mutableStateOf(false) }
+
+    if (showRemoveChoice) {
+        RemoveDownloadDialog(
+            title = track.title,
+            onRemoveFromAppOnly = {
+                actions.removeDownload(track, deleteFile = false)
+                onPicked(track)
+                onDismiss()
+            },
+            onDeleteFile = {
+                actions.removeDownload(track, deleteFile = true)
+                onPicked(track)
+                onDismiss()
+            },
+            onDismiss = { showRemoveChoice = false },
+        )
+    }
     when {
         downloadStatus is DownloadStatus.Queued ->
             SheetAction(Icons.Outlined.FileDownload, "Queued for download (tap to cancel)") {
@@ -353,9 +371,7 @@ private fun DownloadActionRow(
         }
         isDownloaded -> {
             SheetAction(Icons.Outlined.Delete, "Remove download") {
-                actions.removeDownload(track)
-                onPicked(track)
-                onDismiss()
+                showRemoveChoice = true
             }
         }
         else -> {

@@ -56,6 +56,7 @@ import com.clibeats.domain.model.Playlist
 import com.clibeats.domain.model.Track
 import com.clibeats.presentation.component.AddToPlaylistDialog
 import com.clibeats.presentation.component.CliConfirmDialog
+import com.clibeats.presentation.component.RemoveDownloadDialog
 import com.clibeats.presentation.component.SongActionsSheet
 import com.clibeats.presentation.component.TrackActionsViewModel
 import com.clibeats.presentation.component.isLocalFilePlaylist
@@ -96,6 +97,8 @@ fun PlaylistScreen(
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var coverChangePlaylist by remember { mutableStateOf<Playlist?>(null) }
     var pendingClear by remember { mutableStateOf<ClearTarget?>(null) }
+    var downloadToRemove by remember { mutableStateOf<Track?>(null) }
+    var confirmClearAllDownloads by remember { mutableStateOf(false) }
     val downloadedIds by trackActions.downloadedTrackIds.collectAsStateWithLifecycle()
     val downloads by trackActions.downloads.collectAsStateWithLifecycle()
     val pendingIds by trackActions.pendingTrackIds.collectAsStateWithLifecycle()
@@ -253,12 +256,13 @@ fun PlaylistScreen(
                                     "Long-press any song and select 'Download for offline'.",
                             onBackClick = { viewModel.selectPlaylist(null) },
                             onTrackClick = { shown, index -> viewModel.playPlaylist(shown, index, "Downloaded") },
-                            onRemoveClick = viewModel::removeFromDownloaded,
+                            onRemoveClick = { downloadToRemove = it },
                             pendingIds = pendingIds,
                             removeLabel = "Remove download",
                             onSwipeRight = trackActions::swipeRight,
                             onSwipeLeft = trackActions::swipeLeft,
                             selection = selection,
+                            headerAction = clearAllAction(tracks.isNotEmpty()) { confirmClearAllDownloads = true },
                             downloadedIds = downloadedIds,
                             downloads = downloads,
                             playingTrackId = playingId,
@@ -405,6 +409,25 @@ fun PlaylistScreen(
                 }
             },
             onDismiss = { pendingClear = null },
+        )
+    }
+    downloadToRemove?.let { track ->
+        RemoveDownloadDialog(
+            title = track.title,
+            onRemoveFromAppOnly = { viewModel.removeFromDownloaded(track, deleteFile = false) },
+            onDeleteFile = { viewModel.removeFromDownloaded(track, deleteFile = true) },
+            onDismiss = { downloadToRemove = null },
+        )
+    }
+    if (confirmClearAllDownloads) {
+        val dlCount = (state as? PlaylistUiState.Success)?.selectedPlaylistTracks?.size ?: 0
+        RemoveDownloadDialog(
+            title = "Downloaded",
+            isAll = true,
+            count = dlCount,
+            onRemoveFromAppOnly = { viewModel.clearAllDownloaded(deleteFiles = false) },
+            onDeleteFile = { viewModel.clearAllDownloaded(deleteFiles = true) },
+            onDismiss = { confirmClearAllDownloads = false },
         )
     }
     playlistActions?.let { playlist ->

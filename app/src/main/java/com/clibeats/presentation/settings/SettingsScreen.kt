@@ -79,8 +79,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.clibeats.BuildConfig
+import com.clibeats.data.local.dao.DownloadedSongItem
 import com.clibeats.domain.model.SwipeAction
 import com.clibeats.presentation.component.CliConfirmDialog
+import com.clibeats.presentation.component.RemoveDownloadDialog
 import com.clibeats.presentation.theme.CliBeatsThemeMode
 import com.clibeats.presentation.theme.LocalAccentColor
 import com.clibeats.presentation.update.UpdateSection
@@ -120,12 +122,10 @@ fun SettingsScreen(
     val downloadedItems by viewModel.downloadedSongItems.collectAsStateWithLifecycle()
     val shareFile by viewModel.shareFile.collectAsStateWithLifecycle()
     val localTrackCount by viewModel.localTrackCount.collectAsStateWithLifecycle()
-    val movingFromCache by viewModel.movingFromCache.collectAsStateWithLifecycle()
-    val moveMessage by viewModel.moveMessage.collectAsStateWithLifecycle()
     val youTubeAccount by viewModel.youTubeAccount.collectAsStateWithLifecycle()
 
     var folderToRemove by remember { mutableStateOf<String?>(null) }
-    var pendingMoveTarget by remember { mutableStateOf<MoveTarget?>(null) }
+    var downloadItemToRemove by remember { mutableStateOf<DownloadedSongItem?>(null) }
     var confirmClearDownloads by remember { mutableStateOf(false) }
     var confirmClearArtwork by remember { mutableStateOf(false) }
     var confirmClearSongs by remember { mutableStateOf(false) }
@@ -192,14 +192,21 @@ fun SettingsScreen(
             onDismiss = { folderToRemove = null },
         )
     }
+    downloadItemToRemove?.let { item ->
+        RemoveDownloadDialog(
+            title = item.title,
+            onRemoveFromAppOnly = { viewModel.deleteDownload(item.songId, deleteFile = false) },
+            onDeleteFile = { viewModel.deleteDownload(item.songId, deleteFile = true) },
+            onDismiss = { downloadItemToRemove = null },
+        )
+    }
     if (confirmClearDownloads) {
-        CliConfirmDialog(
-            command = "rm -r downloads/",
-            message =
-                "Delete every downloaded song? The files are removed from your phone and the songs stream " +
-                    "again when played.",
-            confirmLabel = "Delete all",
-            onConfirm = viewModel::clearAllDownloads,
+        RemoveDownloadDialog(
+            title = "Downloads",
+            isAll = true,
+            count = downloadedItems.size,
+            onRemoveFromAppOnly = { viewModel.clearAllDownloads(deleteFiles = false) },
+            onDeleteFile = { viewModel.clearAllDownloads(deleteFiles = true) },
             onDismiss = { confirmClearDownloads = false },
         )
     }
@@ -273,23 +280,6 @@ fun SettingsScreen(
                 viewModel.onLocalFolderPicked(uri)
             }
         }
-    val pickMoveFolder =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            val target = pendingMoveTarget
-            pendingMoveTarget = null
-            if (uri != null && target != null) {
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                    )
-                }
-                when (target) {
-                    MoveTarget.AllDownloads -> viewModel.exportDownloads(uri)
-                    is MoveTarget.SingleDownload -> viewModel.exportDownloads(uri, target.songId)
-                }
-            }
-        }
     val exportLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             if (uri != null) viewModel.exportPlaylists(uri)
@@ -308,7 +298,6 @@ fun SettingsScreen(
 
     // The main list, or one section's page over it. Back (or tapping Settings again) returns to the list.
     var section by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
-    LaunchedEffect(section) { if (section == null) viewModel.clearMoveMessage() }
     // Measured when Settings is actually visible and whenever a cache or the lyrics change.
     LaunchedEffect(isActive, section, liveCache, lyricsBytes, downloadedBytes) {
         if (isActive) viewModel.refreshStorage()
@@ -477,10 +466,7 @@ fun SettingsScreen(
                                 onBatterySaverChange = viewModel::setBatterySaver,
                             )
                         SettingsSection.GESTURES -> GesturesSettingsBlock(gesturesViewModel)
-                        SettingsSection.STORAGE -> {
-                            val folder by viewModel.downloadTree.collectAsStateWithLifecycle(null)
-                            DownloadDestination(folder, viewModel::chooseDownloadFolder)
-                            Spacer(Modifier.height(16.dp))
+                        SettingsSection.STORAGE ->
                             StorageSettingsBlock(
                                 cacheUsage = cacheUsage,
                                 artworkCacheMb = artworkCacheMb,
@@ -505,7 +491,6 @@ fun SettingsScreen(
                                         onOpenDownloads = { section = SettingsSection.DOWNLOADS },
                                     ),
                             )
-                        }
                         SettingsSection.HISTORY ->
                             HistorySettingsBlock(
                                 totalPlays = historyTotalCount,
@@ -533,22 +518,8 @@ fun SettingsScreen(
                             DownloadsSettingsBlock(
                                 downloadedItems = downloadedItems,
                                 downloadedBytes = downloadedBytes,
-                                onDeleteDownload = viewModel::deleteDownload,
+                                onDeleteDownload = { downloadItemToRemove = it },
                                 onClearAll = { confirmClearDownloads = true },
-                                moveCache =
-                                    MoveFromCacheUi(
-                                        isMoving = movingFromCache,
-                                        message = moveMessage,
-                                        onMoveAllDefault = { viewModel.exportDownloadsToDefaultFolder() },
-                                        onMoveAll = {
-                                            pendingMoveTarget = MoveTarget.AllDownloads
-                                            pickMoveFolder.launch(null)
-                                        },
-                                        onMoveSingle = { songId ->
-                                            pendingMoveTarget = MoveTarget.SingleDownload(songId)
-                                            pickMoveFolder.launch(null)
-                                        },
-                                    ),
                             )
                         SettingsSection.UPDATES -> UpdateSection()
                     }
@@ -556,12 +527,6 @@ fun SettingsScreen(
             }
         }
     }
-}
-
-private sealed interface MoveTarget {
-    data object AllDownloads : MoveTarget
-
-    data class SingleDownload(val songId: String) : MoveTarget
 }
 
 /** A swipe action in a word or two, for the one-line summary on the main list. */

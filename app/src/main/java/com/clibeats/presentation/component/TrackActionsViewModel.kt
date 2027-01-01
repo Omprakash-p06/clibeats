@@ -127,9 +127,19 @@ class TrackActionsViewModel
 
         fun download(track: Track) = downloadAll(listOf(track))
 
-        fun removeDownload(track: Track) {
+        fun removeDownload(
+            track: Track,
+            deleteFile: Boolean = true,
+        ) {
             viewModelScope.launch {
-                notices.confirm("Removed download") { downloadManager.deleteDownload(track.id) }
+                val msg = if (deleteFile) "Removed download" else "Removed from Downloaded · file kept"
+                notices.confirm(msg) {
+                    if (deleteFile) {
+                        downloadManager.deleteDownload(track.id)
+                    } else {
+                        downloadManager.deleteDownload(track.id, deleteFile = false)
+                    }
+                }
             }
         }
 
