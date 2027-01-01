@@ -15,6 +15,7 @@ import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.Query
 
+@Suppress("TooManyFunctions")
 interface InnerTubeApi {
     @POST("search")
     suspend fun search(
@@ -30,6 +31,11 @@ interface InnerTubeApi {
     @POST("browse/edit_playlist")
     suspend fun editPlaylist(
         @Body body: com.clibeats.data.provider.dto.PlaylistEdit,
+    ): JsonElement
+
+    @POST("browse/edit_playlist")
+    suspend fun removeFromPlaylist(
+        @Body body: com.clibeats.data.provider.dto.PlaylistRemoveEdit,
     ): JsonElement
 
     @POST("account/account_menu")

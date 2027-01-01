@@ -325,7 +325,13 @@ class TrackDownloadManager
                 if (tree == null) {
                     DownloadStatus.Completed(store.saveCompleted(track, hash, partFile, format))
                 } else {
-                    val uri = folder.save(tree, track, partFile, format)
+                    val prepared = runCatching { exporter?.prepareTaggedAudio(track, partFile) }.getOrNull()
+                    val uri =
+                        if (prepared != null) {
+                            folder.saveBytes(tree, track, prepared.first, prepared.second)
+                        } else {
+                            folder.save(tree, track, partFile, format)
+                        }
                     store.registerDocument(track, uri)
                     store.deletePartialFiles(hash)
                     DownloadStatus.Completed(null, uri.toString())

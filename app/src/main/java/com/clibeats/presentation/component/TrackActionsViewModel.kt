@@ -103,11 +103,21 @@ class TrackActionsViewModel
             } else {
                 inserted.forEach(playbackRepository::addToQueue)
             }
-            val count = if (tracks.size == 1) "" else " ${tracks.size} songs"
+            val queueNow = runCatching { playbackRepository.queueState.value }.getOrNull().orEmpty()
+            val actuallyInserted = inserted.filter { copy -> queueNow.any { it === copy } }
+            if (queueNow.isNotEmpty() && actuallyInserted.isEmpty()) {
+                notices.show(if (next) "Already playing next" else "Already at end of queue")
+                return
+            }
+            val tracked = if (actuallyInserted.isNotEmpty()) actuallyInserted else inserted
+            val count = if (tracked.size == 1) "" else " ${tracked.size} songs"
             notices.undo(if (next) "Playing$count next" else "Added$count to queue") {
                 val queue = playbackRepository.queueState.value
-                val indices = queue.indices.filter { i -> inserted.any { it === queue[i] } }
-                if (indices.size == inserted.size && playbackRepository.playbackState.value.currentIndex !in indices) {
+                val indices = queue.indices.filter { i -> tracked.any { it === queue[i] } }
+                if (
+                    indices.size == tracked.size &&
+                    playbackRepository.playbackState.value.currentIndex !in indices
+                ) {
                     indices.asReversed().forEach(playbackRepository::removeFromQueue)
                 } else {
                     notices.show("Queue changed · can't undo")

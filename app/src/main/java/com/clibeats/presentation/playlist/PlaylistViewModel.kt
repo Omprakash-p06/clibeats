@@ -157,6 +157,30 @@ class PlaylistViewModel
             viewModelScope.launch { notices.addSongs(playlistRepository, tracks, newName = name) }
         }
 
+        fun removeTrackFromYouTubePlaylist(
+            browseId: String,
+            track: Track,
+        ) {
+            val provider = youTubeMusicProvider ?: return
+            if (youTubeAuthStore?.isSignedIn != true) return
+            viewModelScope.launch {
+                val ok = runCatching { provider.removeFromPlaylist(browseId, track) }.getOrDefault(false)
+                if (ok) {
+                    val current = _openedYouTube.value
+                    if (current != null && current.item.browseId == browseId) {
+                        val updated = current.tracks.orEmpty().toMutableList()
+                        val idx = updated.indexOfFirst { it.id == track.id }
+                        if (idx >= 0) updated.removeAt(idx)
+                        _openedYouTube.value = current.copy(tracks = updated)
+                    }
+                    runCatching { homeFeedRepository?.invalidateCollections(listOf(browseId)) }
+                    notices.show("Removed \"${track.title}\" from YouTube playlist")
+                } else {
+                    notices.error("Couldn't remove from YouTube Music playlist. Check playlist permissions.")
+                }
+            }
+        }
+
         private val favorites: Flow<List<Track>> =
             libraryRepository?.getLikedSongs() ?: flowOf(emptyList())
 

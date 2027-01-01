@@ -235,6 +235,19 @@ class YouTubeMusicProvider
          * `onResponseReceivedActions` and legacy `nextContinuationData` / `continuationContents`).
          * Null when YouTube Music can't be reached.
          */
+        private val playlistSetVideoIds = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+
+        private fun recordSetVideoIds(
+            browseId: String,
+            collected: Map<String, Track>,
+        ) {
+            val map =
+                collected.entries.mapNotNull { (key, track) ->
+                    if (key.startsWith("set:")) track.id to key.removePrefix("set:") else null
+                }.toMap()
+            if (map.isNotEmpty()) playlistSetVideoIds[browseId] = map
+        }
+
         suspend fun page(browseId: String): Pair<String, List<Track>>? =
             runCatchingCancellable {
                 val response = browse(BrowseRequest.page(browseId))
@@ -257,6 +270,7 @@ class YouTubeMusicProvider
                     next.continuationEntries().forEach { (key, track) -> collected.putIfAbsent(key, track) }
                     token = next.playlistContinuation()
                 }
+                recordSetVideoIds(browseId, collected)
                 title to
                     collected.values.map {
                         it.copy(
@@ -423,28 +437,62 @@ class YouTubeMusicProvider
             }.getOrNull()
         }
 
+        private suspend fun buildSessionContext(): InnerTubeContext {
+            val cver = sessionManager?.currentClientVersion() ?: InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION
+            val visitor = sessionManager?.currentVisitorData()
+            val dataSyncId = sessionManager?.currentDataSyncId()
+            val base = InnerTubeContext.default(visitor, cver)
+            return if (dataSyncId != null) {
+                base.copy(
+                    user =
+                        (base.user ?: com.clibeats.data.provider.dto.InnerTubeUser())
+                            .copy(onBehalfOfUser = dataSyncId),
+                )
+            } else {
+                base
+            }
+        }
+
         suspend fun appendToPlaylist(
             browseId: String,
             tracks: List<Track>,
         ): Boolean {
             check(isSignedIn)
-            val cver = sessionManager?.currentClientVersion() ?: InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION
-            val visitor = sessionManager?.currentVisitorData()
-            val dataSyncId = sessionManager?.currentDataSyncId()
-            val base = InnerTubeContext.default(visitor, cver)
-            val context =
-                if (dataSyncId != null) {
-                    base.copy(
-                        user =
-                            (base.user ?: com.clibeats.data.provider.dto.InnerTubeUser())
-                                .copy(onBehalfOfUser = dataSyncId),
-                    )
-                } else {
-                    base
-                }
-            val edit = com.clibeats.data.provider.dto.PlaylistEdit.create(browseId, tracks, context = context)
+            val edit =
+                com.clibeats.data.provider.dto.PlaylistEdit.create(
+                    browseId = browseId,
+                    tracks = tracks,
+                    context = buildSessionContext(),
+                )
             val response = api.editPlaylist(edit) as? kotlinx.serialization.json.JsonObject
             return response?.get("status") == kotlinx.serialization.json.JsonPrimitive("STATUS_SUCCEEDED")
+        }
+
+        suspend fun removeFromPlaylist(
+            browseId: String,
+            track: Track,
+        ): Boolean {
+            check(isSignedIn)
+            val setVideoId =
+                playlistSetVideoIds[browseId]?.get(track.id)
+                    ?: run {
+                        page(browseId)
+                        playlistSetVideoIds[browseId]?.get(track.id)
+                    }
+                    ?: return false
+            val edit =
+                com.clibeats.data.provider.dto.PlaylistRemoveEdit.create(
+                    browseId = browseId,
+                    track = track,
+                    setVideoId = setVideoId,
+                    context = buildSessionContext(),
+                )
+            val response = api.removeFromPlaylist(edit) as? kotlinx.serialization.json.JsonObject
+            val ok = response?.get("status") == kotlinx.serialization.json.JsonPrimitive("STATUS_SUCCEEDED")
+            if (ok) {
+                playlistSetVideoIds[browseId] = playlistSetVideoIds[browseId].orEmpty() - track.id
+            }
+            return ok
         }
 
         /** Fetches the signed-in user's YouTube Music playlists (Liked Music + personal/saved playlists). */

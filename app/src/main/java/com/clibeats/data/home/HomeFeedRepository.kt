@@ -379,11 +379,9 @@ class HomeFeedRepository
             coroutineScope {
                 val home = UserLocale.gl
                 val countries =
-                    if (signedIn) {
-                        (listOf(home, GLOBAL_COUNTRY) + languages.map { it.chartCountry }).distinct()
-                    } else {
-                        listOf(home, GLOBAL_COUNTRY).distinct()
-                    }
+                    (listOf(home, GLOBAL_COUNTRY) + languages.map { it.chartCountry })
+                        .distinct()
+                        .take(MAX_CHART_COUNTRIES)
                 val youtube = countries.map { country -> async { country to youTubeCharts(country, languages) } }
 
                 val spotifyDeferred =
@@ -638,7 +636,7 @@ class HomeFeedRepository
             private const val EXPLORE_TRENDING_KEY = "explore:trending_songs"
             private const val CACHE_FILE = "home_feed.json"
             private const val PAGE_FILE = "home_page_day.json"
-            private const val PAGE_CACHE_VERSION = "v2"
+            private const val PAGE_CACHE_VERSION = "v3"
             private const val PAGE_MAX_AGE_MS = 24L * 60 * 60 * 1000
             private const val MAX_CONTINUATIONS_AUTH = 4
             private const val MAX_CONTINUATIONS_ANON = 1
@@ -660,6 +658,7 @@ class HomeFeedRepository
             private const val CHARTS_STRAP_ANON = "YOUTUBE MUSIC CHARTS · SIGN IN FOR SPOTIFY TOP 50"
             private val GENERAL_CHARTS = listOf(DAILY_TOP, TOP_SONGS, TOP_100, TRENDING)
             private const val GLOBAL_COUNTRY = "ZZ"
+            private const val MAX_CHART_COUNTRIES = 6
             private const val MAX_CHARTS_PER_COUNTRY = 6
             private const val MAX_LANGUAGE_ROWS_AUTH = 6
             private const val MAX_LANGUAGE_ROWS_ANON = 2

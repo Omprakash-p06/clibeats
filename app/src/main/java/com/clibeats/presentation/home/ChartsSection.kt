@@ -216,6 +216,8 @@ internal fun OpenedCollectionView(
     downloadedIds: Set<String>,
     onSongMenu: (Track) -> Unit,
     onRefresh: (() -> Unit)? = null,
+    onRemoveClick: ((Track) -> Unit)? = null,
+    removeLabel: String = "",
 ) {
     BackHandler(onBack = onBack)
     var bulkAddTracks by remember { mutableStateOf<List<Track>?>(null) }
@@ -252,8 +254,8 @@ internal fun OpenedCollectionView(
             },
         onBackClick = onBack,
         onTrackClick = { list, index -> onPlay(list, index, opened.title) },
-        onRemoveClick = null,
-        removeLabel = "",
+        onRemoveClick = onRemoveClick,
+        removeLabel = removeLabel,
         onSwipeRight = trackActions::swipeRight,
         onSwipeLeft = trackActions::swipeLeft,
         selection = selection,

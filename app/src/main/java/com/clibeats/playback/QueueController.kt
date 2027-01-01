@@ -109,38 +109,68 @@ class QueueController {
         }
 
     /**
-     * Inserts [track] into the queue.
-     * - When [beforeRadio] is true (default): inserts after any already-queued user tracks and
-     *   strictly before remaining autoplay suggestions.
-     * - When [beforeRadio] is false: appends to the very end of the queue (after radio tracks).
+     * Inserts [track] into the queue, skipping consecutive duplicate additions (adding the exact same
+     * song twice in a row is ignored; adding another song in between allows re-adding it).
+     * Returns the inserted index, or `null` if skipped as a consecutive duplicate.
      */
     fun addToQueue(
         currentIndex: Int,
         track: Track,
         beforeRadio: Boolean = true,
-    ): Int =
+    ): Int? =
         synchronized(lock) {
+            val first = if (trackList.isEmpty()) 0 else (currentIndex + 1).coerceIn(0, trackList.size)
+            if (precedingQueuedTrackLocked(first, beforeRadio)?.id == track.id) {
+                return@synchronized null
+            }
             trackSources[track.id] = QUEUED_SOURCE
             if (removeFromRadioLocked(track)) publishRadioLocked()
-            val first = if (trackList.isEmpty()) 0 else (currentIndex + 1).coerceIn(0, trackList.size)
-            val index =
-                if (beforeRadio) {
-                    val targetEnd =
-                        (first until trackList.size).firstOrNull { trackList[it].id in autoplayIds }
-                            ?: trackList.size
-                    val shuffleIn = shuffleEnabled && first in 1..targetEnd
-                    if (shuffleIn) (first..targetEnd).random() else targetEnd
-                } else {
-                    val lastRadio =
-                        (first until trackList.size).lastOrNull { trackList[it].id in autoplayIds }
-                    val regionStart = if (lastRadio != null) lastRadio + 1 else first
-                    val shuffleIn = shuffleEnabled && regionStart in 1 until trackList.size
-                    if (shuffleIn) (regionStart..trackList.size).random() else trackList.size
-                }
+            val index = computeQueueInsertIndexLocked(first, beforeRadio)
             trackList.add(index, track)
             publishQueueLocked()
             index
         }
+
+    private fun precedingQueuedTrackLocked(
+        first: Int,
+        beforeRadio: Boolean,
+    ): Track? =
+        if (beforeRadio) {
+            val targetEnd = firstRadioIndexLocked(first)
+            if (targetEnd > first) trackList[targetEnd - 1] else null
+        } else {
+            val regionStart = afterLastRadioIndexLocked(first)
+            if (trackList.size > regionStart) trackList.last() else null
+        }
+
+    private fun computeQueueInsertIndexLocked(
+        first: Int,
+        beforeRadio: Boolean,
+    ): Int =
+        if (beforeRadio) {
+            val endAfterRemoval = firstRadioIndexLocked(first)
+            if (shuffleEnabled && first in 1..endAfterRemoval) {
+                (first..endAfterRemoval).random()
+            } else {
+                endAfterRemoval
+            }
+        } else {
+            val regionStart = afterLastRadioIndexLocked(first)
+            if (shuffleEnabled && regionStart in 1 until trackList.size) {
+                (regionStart..trackList.size).random()
+            } else {
+                trackList.size
+            }
+        }
+
+    private fun firstRadioIndexLocked(first: Int): Int =
+        (first until trackList.size).firstOrNull { trackList[it].id in autoplayIds }
+            ?: trackList.size
+
+    private fun afterLastRadioIndexLocked(first: Int): Int {
+        val lastRadio = (first until trackList.size).lastOrNull { trackList[it].id in autoplayIds }
+        return if (lastRadio != null) lastRadio + 1 else first
+    }
 
     fun addAutoplayTracks(tracks: List<Track>): Boolean =
         synchronized(lock) {
@@ -178,16 +208,17 @@ class QueueController {
     fun playNext(
         currentIndex: Int,
         track: Track,
-    ): Int =
+    ): Int? =
         synchronized(lock) {
-            trackSources[track.id] = QUEUED_SOURCE
-            if (removeFromRadioLocked(track)) publishRadioLocked()
             val targetIndex =
                 if (trackList.isEmpty()) {
                     0
                 } else {
                     (currentIndex + 1).coerceIn(0, trackList.size)
                 }
+            if (trackList.getOrNull(targetIndex)?.id == track.id) return@synchronized null
+            trackSources[track.id] = QUEUED_SOURCE
+            if (removeFromRadioLocked(track)) publishRadioLocked()
             trackList.add(targetIndex, track)
             publishQueueLocked()
             targetIndex

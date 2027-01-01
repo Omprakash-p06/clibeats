@@ -41,8 +41,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.clibeats.presentation.theme.LocalAccentColor
 
 /** The pages Settings opens from its main list. */
@@ -89,13 +91,14 @@ internal fun SettingsPanel(
     }
 }
 
-/** Small caps label above a group of rows. */
+/** Highlighted CLI section label above a panel or group of rows. */
 @Composable
 internal fun SettingsGroupLabel(text: String) {
+    val accent = LocalAccentColor.current
     Text(
         text = "> " + text.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
+        color = accent,
         modifier = Modifier.padding(start = 6.dp, bottom = 6.dp, top = 4.dp).semantics { heading() },
     )
 }
@@ -114,8 +117,8 @@ internal fun SettingsGroup(
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = "> " + label.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (highlighted) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
+            color = accent,
             modifier = Modifier.padding(start = 6.dp, bottom = 6.dp, top = 4.dp).semantics { heading() },
         )
         Column(

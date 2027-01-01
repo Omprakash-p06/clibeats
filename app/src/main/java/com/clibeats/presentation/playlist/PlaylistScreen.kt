@@ -137,6 +137,8 @@ fun PlaylistScreen(
 
     // An opened YouTube Music playlist renders over the browser; Back returns to the exact scroll spot.
     openedYouTube?.let { ytCollection ->
+        val editableYouTube =
+            isYouTubeSignedIn && ytCollection.item.browseId.removePrefix("VL").startsWith("PL")
         com.clibeats.presentation.home.OpenedCollectionView(
             opened = ytCollection,
             onBack = viewModel::closeYouTubePlaylist,
@@ -148,9 +150,26 @@ fun PlaylistScreen(
             downloadedIds = downloadedIds,
             onSongMenu = { addToPlaylistTrack = it },
             onRefresh = { viewModel.openYouTubePlaylist(ytCollection.item, forceRefresh = true) },
+            onRemoveClick =
+                if (editableYouTube) {
+                    { track -> viewModel.removeTrackFromYouTubePlaylist(ytCollection.item.browseId, track) }
+                } else {
+                    null
+                },
+            removeLabel = if (editableYouTube) "Remove from YouTube playlist" else "",
         )
         addToPlaylistTrack?.let { track ->
-            SongActionsSheet(track = track, onDismiss = { addToPlaylistTrack = null })
+            SongActionsSheet(
+                track = track,
+                onDismiss = { addToPlaylistTrack = null },
+                extraActionLabel = if (editableYouTube) "Remove from YouTube playlist" else null,
+                onExtraAction =
+                    if (editableYouTube) {
+                        { viewModel.removeTrackFromYouTubePlaylist(ytCollection.item.browseId, track) }
+                    } else {
+                        null
+                    },
+            )
         }
         return
     }

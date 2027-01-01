@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,7 +61,8 @@ class AnonymizedDataPromptViewModel
 
 /**
  * CLI-styled consent dialog asking whether the user wants to share anonymized daily usage counts.
- * Offers Share (enable), Ask me later (snooze 3 days), and Never (opt out permanently).
+ * Offers Share (enable), Ask me later (snooze 3 days), and Never (opt out permanently) in a clean
+ * two-row button layout that never wraps brackets across lines.
  */
 @Composable
 fun AnonymizedDataPromptDialog(
@@ -81,7 +83,7 @@ fun AnonymizedDataPromptDialog(
         ) {
             Text(
                 text = "> privacy --anonymized-data",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = accent,
             )
             Text(
@@ -103,42 +105,63 @@ fun AnonymizedDataPromptDialog(
             )
             HorizontalDivider(thickness = 1.dp, color = CliBeatsDivider)
             Spacer(Modifier.height(2.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(SettingsShape)
+                        .background(accent)
+                        .clickable(role = Role.Button, onClick = onShare)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "[ NEVER ]",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier =
-                        Modifier
-                            .border(1.dp, CliBeatsDivider, SettingsShape)
-                            .clickable(role = Role.Button, onClick = onNever)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    text = "[ SHARE ANONYMIZED DATA ]",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = readableOn(accent),
+                    maxLines = 1,
+                    softWrap = false,
                 )
-                Text(
-                    text = "[ ASK LATER ]",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
                     modifier =
                         Modifier
+                            .weight(1f)
                             .border(1.dp, CliBeatsDivider, SettingsShape)
                             .clickable(role = Role.Button, onClick = onAskLater)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                )
-                Text(
-                    text = "[ SHARE ]",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = readableOn(accent),
+                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "[ ASK LATER ]",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                Box(
                     modifier =
                         Modifier
-                            .clip(SettingsShape)
-                            .background(accent)
-                            .clickable(role = Role.Button, onClick = onShare)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                )
+                            .weight(1f)
+                            .border(1.dp, CliBeatsDivider, SettingsShape)
+                            .clickable(role = Role.Button, onClick = onNever)
+                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "[ NEVER ]",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
     }

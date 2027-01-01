@@ -480,6 +480,7 @@ fun SettingsScreen(
                         SettingsSection.STORAGE -> {
                             val folder by viewModel.downloadTree.collectAsStateWithLifecycle(null)
                             DownloadDestination(folder, viewModel::chooseDownloadFolder)
+                            Spacer(Modifier.height(16.dp))
                             StorageSettingsBlock(
                                 cacheUsage = cacheUsage,
                                 artworkCacheMb = artworkCacheMb,

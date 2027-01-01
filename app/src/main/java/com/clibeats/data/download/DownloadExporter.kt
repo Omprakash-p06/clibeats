@@ -272,6 +272,42 @@ class DownloadExporter
             }
         }
 
+        /**
+         * Remuxes [sourceFile] losslessly to Ogg Opus (`.opus`) or standard MP4/AAC (`.m4a`) — never `.webm` —
+         * and embeds cleaned title/artist/album/albumArtist tags, baseline JPEG album art, and best synced/syllable
+         * lyrics. Used both by Export and by Custom Download Folder saves.
+         */
+        internal suspend fun prepareTaggedAudio(
+            track: Track,
+            sourceFile: File,
+        ): Pair<ByteArray, DownloadFormat>? =
+            withContext(Dispatchers.IO) {
+                val item =
+                    ExportableDownload(
+                        songId = track.id,
+                        title = track.title,
+                        artist = track.artist,
+                        album = track.album,
+                        durationMs = track.durationMs,
+                        artworkUrl = track.artworkUrl,
+                        providerId = track.providerId,
+                        file = sourceFile,
+                        mimeType = "",
+                    )
+                val kind = detectExportKind(item) ?: return@withContext null
+                val (remuxed, tagHint) =
+                    when (kind) {
+                        ExportKind.OPUS -> {
+                            val opus = OpusExport.toOgg(sourceFile.readBytes()) ?: return@withContext null
+                            opus to "export.opus"
+                        }
+                        ExportKind.M4A -> readStandardM4aBytes(item) to "export.m4a"
+                    }
+                val metadata = buildExportMetadata(track, remuxed)
+                val tagged = AudioTagWriter.writeBytes(remuxed, tagHint, metadata) ?: remuxed
+                tagged to DownloadFormat(kind.extension, kind.mimeType)
+            }
+
         private suspend fun buildExportMetadata(
             track: Track,
             source: ByteArray,

@@ -172,6 +172,8 @@ fun HomeScreen(
         ChartsHubView(
             charts = explore.chartsCollections,
             isSignedIn = homeViewModel.isSignedIn,
+            viewMode = viewMode,
+            onSelectViewMode = homeViewModel::setViewMode,
             onBack = homeViewModel::closeChartsHub,
             onOpenChart = homeViewModel::openCollection,
         )
