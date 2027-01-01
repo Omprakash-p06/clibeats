@@ -138,7 +138,13 @@ class LibraryViewModelTest {
             assertThat(viewModel.opened.value).isNull()
             assertThat(viewModel.trackSort.value).isEqualTo(TrackSort.RECENT)
             assertThat(GroupSort.entries)
-                .containsExactly(GroupSort.RECENT, GroupSort.A_TO_Z, GroupSort.MOST_PLAYED, GroupSort.MOST_SONGS)
+                .containsExactly(
+                    GroupSort.RECENT,
+                    GroupSort.A_TO_Z,
+                    GroupSort.Z_TO_A,
+                    GroupSort.MOST_PLAYED,
+                    GroupSort.MOST_SONGS,
+                )
                 .inOrder()
         }
 }

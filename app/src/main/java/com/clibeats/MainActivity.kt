@@ -253,6 +253,7 @@ private fun AppContent(
     }
 
     val updateViewModel: UpdateViewModel = hiltViewModel()
+    val updatePromptVisible by updateViewModel.promptVisible.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { updateViewModel.onAppStart() }
     UpdatePrompt(viewModel = updateViewModel)
 
@@ -279,6 +280,10 @@ private fun AppContent(
         )
     }
 
+    val anonymizedDataPrompt: com.clibeats.presentation.settings.AnonymizedDataPromptViewModel = hiltViewModel()
+    val shouldPromptAnonymizedData by anonymizedDataPrompt.shouldPrompt.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { anonymizedDataPrompt.refresh() }
+
     BackHandler(enabled = !showLinkImport && router.canGoBack) { router.popBack() }
     BackHandler(enabled = showLinkImport) { linkViewModel.closeImport() }
 
@@ -294,6 +299,7 @@ private fun AppContent(
     // After restoring a backup: offer to download again the songs that were downloaded there.
     val restoreDownloads: com.clibeats.presentation.settings.RestoreDownloadsViewModel = hiltViewModel()
     val toRedownload by restoreDownloads.pending.collectAsStateWithLifecycle()
+    val anotherStartupPromptOpen = updatePromptVisible || shouldPromptSignIn || showStartupSignInWebView
     if (toRedownload.isNotEmpty()) {
         val songs = toRedownload
         com.clibeats.presentation.component.CliConfirmDialog(
@@ -305,6 +311,12 @@ private fun AppContent(
             confirmLabel = "Download all",
             onConfirm = { restoreDownloads.downloadAll(songs) },
             onDismiss = restoreDownloads::dismiss,
+        )
+    } else if (shouldPromptAnonymizedData && !anotherStartupPromptOpen) {
+        com.clibeats.presentation.settings.AnonymizedDataPromptDialog(
+            onShare = anonymizedDataPrompt::accept,
+            onAskLater = anonymizedDataPrompt::askLater,
+            onNever = anonymizedDataPrompt::declineForever,
         )
     }
     // A song swiped with "Add to playlist" (Settings → Gestures): the playlist picker.

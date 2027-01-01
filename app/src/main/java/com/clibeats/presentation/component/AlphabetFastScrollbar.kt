@@ -60,6 +60,7 @@ import kotlin.math.roundToInt
 /** Pure letter-index math for the CLI A–Z fast-scrollbar (unit-tested directly). */
 internal object FastScrollIndex {
     val LETTERS: List<Char> = listOf('#') + ('A'..'Z')
+    val LETTERS_DESC: List<Char> = ('Z' downTo 'A').toList() + '#'
 
     fun leadingBucket(label: String): Char {
         val ch = label.firstOrNull { it.isLetterOrDigit() } ?: return '#'
@@ -69,13 +70,15 @@ internal object FastScrollIndex {
 
     /**
      * Maps a drag [fraction] in `[0f, 1f]` to `(itemIndex, displayLetter)`.
-     * - When [alphabetical] is true, jumps to the first item in that `#`/`A`–`Z` bucket (or nearest bucket).
+     * - When [alphabetical] is true, jumps to the first item in that `#`/`A`–`Z` (or `Z`–`A`/`#` when
+     *   [descending] is true) bucket, or nearest bucket.
      * - When [alphabetical] is false, scrubs proportionally and shows the leading letter of that item.
      */
     fun targetForFraction(
         fraction: Float,
         labels: List<String>,
         alphabetical: Boolean,
+        descending: Boolean = false,
     ): Pair<Int, Char> {
         val clamped = fraction.coerceIn(0f, 1f)
         return when {
@@ -84,23 +87,25 @@ internal object FastScrollIndex {
                 val idx = (clamped * labels.lastIndex).roundToInt().coerceIn(0, labels.lastIndex)
                 idx to leadingBucket(labels[idx])
             }
-            else -> alphabeticalTarget(clamped, labels)
+            else -> alphabeticalTarget(clamped, labels, descending)
         }
     }
 
     private fun alphabeticalTarget(
         clampedFraction: Float,
         labels: List<String>,
+        descending: Boolean,
     ): Pair<Int, Char> {
-        val bucketIdx = (clampedFraction * LETTERS.lastIndex).roundToInt().coerceIn(0, LETTERS.lastIndex)
-        val wanted = LETTERS[bucketIdx]
+        val order = if (descending) LETTERS_DESC else LETTERS
+        val bucketIdx = (clampedFraction * order.lastIndex).roundToInt().coerceIn(0, order.lastIndex)
+        val wanted = order[bucketIdx]
         val exact = labels.indexOfFirst { leadingBucket(it) == wanted }
         val targetIdx =
             if (exact >= 0) {
                 exact
             } else {
-                val wantedOrd = LETTERS.indexOf(wanted)
-                val atOrAfter = labels.indexOfFirst { LETTERS.indexOf(leadingBucket(it)) >= wantedOrd }
+                val wantedOrd = order.indexOf(wanted)
+                val atOrAfter = labels.indexOfFirst { order.indexOf(leadingBucket(it)) >= wantedOrd }
                 if (atOrAfter >= 0) atOrAfter else labels.lastIndex
             }
         return targetIdx to wanted
@@ -108,7 +113,7 @@ internal object FastScrollIndex {
 }
 
 /**
- * Right-edge draggable CLI A–Z fast-scrollbar for [LazyListState].
+ * Right-edge draggable CLI A–Z / Z–A fast-scrollbar for [LazyListState].
  * Only shown when [enabled] (alphabetical sorts) so non-alphabetical lists keep full width.
  */
 @Composable
@@ -119,6 +124,7 @@ fun AlphabetFastScrollbar(
     modifier: Modifier = Modifier,
     enabled: Boolean = alphabetical,
     headerOffset: Int = 0,
+    descending: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -135,6 +141,7 @@ fun AlphabetFastScrollbar(
     FastScrollbarHost(
         labels = labels,
         alphabetical = alphabetical,
+        descending = descending,
         enabled = enabled,
         scrollFraction = scrollFraction,
         onJumpToIndex = { itemIdx ->
@@ -146,7 +153,7 @@ fun AlphabetFastScrollbar(
 }
 
 /**
- * Right-edge draggable CLI A–Z fast-scrollbar for [LazyGridState].
+ * Right-edge draggable CLI A–Z / Z–A fast-scrollbar for [LazyGridState].
  * Only shown when [enabled] (alphabetical sorts) so non-alphabetical grids keep full width.
  */
 @Composable
@@ -157,6 +164,7 @@ fun AlphabetFastScrollbar(
     modifier: Modifier = Modifier,
     enabled: Boolean = alphabetical,
     headerOffset: Int = 0,
+    descending: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -173,6 +181,7 @@ fun AlphabetFastScrollbar(
     FastScrollbarHost(
         labels = labels,
         alphabetical = alphabetical,
+        descending = descending,
         enabled = enabled,
         scrollFraction = scrollFraction,
         onJumpToIndex = { itemIdx ->
@@ -187,6 +196,7 @@ fun AlphabetFastScrollbar(
 private fun FastScrollbarHost(
     labels: List<String>,
     alphabetical: Boolean,
+    descending: Boolean,
     enabled: Boolean,
     scrollFraction: Float,
     onJumpToIndex: (Int) -> Unit,
@@ -210,6 +220,7 @@ private fun FastScrollbarHost(
             FastScrollbarRail(
                 labels = labels,
                 alphabetical = alphabetical,
+                descending = descending,
                 scrollFraction = scrollFraction,
                 dragging = dragging,
                 onDraggingChange = { dragging = it },
@@ -224,6 +235,7 @@ private fun FastScrollbarHost(
 private fun FastScrollbarRail(
     labels: List<String>,
     alphabetical: Boolean,
+    descending: Boolean,
     scrollFraction: Float,
     dragging: Boolean,
     onDraggingChange: (Boolean) -> Unit,
@@ -255,7 +267,7 @@ private fun FastScrollbarRail(
         fun scrubAt(yPx: Float) {
             val f = (yPx / trackHeightPx).coerceIn(0f, 1f)
             dragFraction = f
-            val (targetIdx, letter) = FastScrollIndex.targetForFraction(f, labels, alphabetical)
+            val (targetIdx, letter) = FastScrollIndex.targetForFraction(f, labels, alphabetical, descending)
             if (letter != activeLetter) {
                 activeLetter = letter
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

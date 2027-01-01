@@ -75,16 +75,19 @@ import com.clibeats.presentation.theme.LocalAccentColor
 internal fun FolderBrowser(
     folders: List<FolderGroup>,
     localPlaylists: List<LocalFolderPlaylist> = emptyList(),
+    folderSort: GroupSort = GroupSort.A_TO_Z,
     listState: LazyListState,
     onOpenFolder: (FolderGroup) -> Unit,
     onPlayFolder: (FolderGroup) -> Unit,
     onOpenPlaylistsHub: () -> Unit = {},
 ) {
+    val alphabetical = folderSort == GroupSort.A_TO_Z || folderSort == GroupSort.Z_TO_A
     AlphabetFastScrollbar(
         listState = listState,
         labels = folders.map { it.name },
-        alphabetical = true,
-        enabled = folders.isNotEmpty(),
+        alphabetical = alphabetical,
+        enabled = alphabetical && folders.isNotEmpty(),
+        descending = folderSort == GroupSort.Z_TO_A,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(
@@ -422,7 +425,8 @@ internal fun OpenedFolderView(
     val accent = LocalAccentColor.current
     val listState = rememberLazyListState()
     val trackHeaderOffset = 1
-    val alphabetical = trackSort == TrackSort.A_TO_Z || trackSort == TrackSort.ARTIST
+    val alphabetical =
+        trackSort == TrackSort.A_TO_Z || trackSort == TrackSort.Z_TO_A || trackSort == TrackSort.ARTIST
     val scrollLabels =
         if (trackSort == TrackSort.ARTIST) {
             folder.tracks.map { it.artist }
@@ -517,6 +521,7 @@ internal fun OpenedFolderView(
             alphabetical = alphabetical,
             enabled = alphabetical,
             headerOffset = trackHeaderOffset,
+            descending = trackSort == TrackSort.Z_TO_A,
             modifier = Modifier.weight(1f),
         ) {
             LazyColumn(

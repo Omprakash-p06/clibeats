@@ -420,8 +420,22 @@ class PlayerAdapter
             if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
                 retryAttemptCount = 0
                 stallRecoveriesForItem = 0
-                if (track != null && failedMediaId == track.id && track.providerId != "local") {
+                if (track != null && failedMediaId == track.id) {
                     failedMediaId = null
+                    if (track.providerId == "local") {
+                        startPlaybackService()
+                        player.playWhenReady = true
+                        recovery.rescue(
+                            track = track,
+                            index = index,
+                            failed = ::reportPlaybackFailure,
+                            onRescued = { online ->
+                                _messages.tryEmit("Playing online version of \"${online.title}\"")
+                                updateState()
+                            },
+                        )
+                        return
+                    }
                     recovery.retryConnectionAtCurrentPosition(track, index, evictCache = true)
                     startPlaybackService()
                     player.play()
@@ -686,7 +700,9 @@ class PlayerAdapter
                 retryAttemptCount++
 
                 if (track.providerId == "local") {
-                    recovery.rescue(track, index, ::reportPlaybackFailure)
+                    rescueLocalTrack(track, index)
+                } else if (isMissingDownloadError(error)) {
+                    recoverMissingDownload(track, index)
                 } else if (retryAttemptCount == 1 && PlayerMediaBridge.isConnectionError(error)) {
                     // Sequential invalidation before prepare; preserve valid cached spans on first transient error.
                     recovery.retryConnectionAtCurrentPosition(track, index, evictCache = false)
@@ -705,7 +721,74 @@ class PlayerAdapter
                 true
             }
 
-        private fun Track.toMediaItem(): MediaItem = PlayerMediaBridge.buildMediaItem(this, downloadedFiles[id])
+        private fun rescueLocalTrack(
+            track: Track,
+            index: Int,
+        ) {
+            recovery.rescue(
+                track = track,
+                index = index,
+                failed = ::reportPlaybackFailure,
+                onRescued = { online ->
+                    _messages.tryEmit("Playing online version of \"${online.title}\"")
+                    updateState()
+                },
+            )
+        }
+
+        private fun isMissingDownloadError(error: PlaybackException): Boolean {
+            if (!PlayerMediaBridge.isLocalMediaItem(player.currentMediaItem)) return false
+            return error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+        }
+
+        private fun recoverMissingDownload(
+            track: Track,
+            index: Int,
+        ) {
+            // Downloaded file was deleted from disk: drop stale record and switch seamlessly to online stream.
+            downloadedFiles.remove(track.id)
+            downloadedTrackDao?.let { dao ->
+                scope.launch(Dispatchers.IO) { runCatching { dao.get().deleteById(track.id) } }
+            }
+            val online = track.copy(streamUrl = null)
+            queueController.replaceTrackAt(index, online)
+            PlayerMediaBridge.retryAtCurrentPosition(
+                player,
+                index,
+                PlayerMediaBridge.buildMediaItem(online, downloadedPath = null),
+            )
+            _messages.tryEmit("Download removed — streaming \"${online.title}\" online")
+            updateState()
+        }
+
+        private fun Track.toMediaItem(): MediaItem {
+            val path = downloadedFiles[id]
+            val validPath =
+                if (path != null && !isDownloadPathAvailable(path)) {
+                    downloadedFiles.remove(id)
+                    downloadedTrackDao?.let { dao ->
+                        scope.launch(Dispatchers.IO) { runCatching { dao.get().deleteById(id) } }
+                    }
+                    null
+                } else {
+                    path
+                }
+            return PlayerMediaBridge.buildMediaItem(this, validPath)
+        }
+
+        private fun isDownloadPathAvailable(path: String): Boolean =
+            if (path.startsWith("content://")) {
+                runCatching {
+                    context.contentResolver
+                        .openAssetFileDescriptor(android.net.Uri.parse(path), "r")
+                        ?.use { it.length != 0L } == true
+                }.getOrDefault(false)
+            } else {
+                val file = java.io.File(path)
+                file.isFile && file.canRead() && file.length() > 0L
+            }
 
         companion object {
             private const val POLL_INTERVAL_MS = 500L

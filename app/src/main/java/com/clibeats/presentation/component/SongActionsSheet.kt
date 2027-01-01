@@ -74,12 +74,14 @@ import com.clibeats.presentation.theme.LocalAccentColor
  * Rendered as an instant bottom-anchored dialog with `decorFitsSystemWindows = true` so it opens on the
  * first frame and is never obscured by the Android gesture navigation bar.
  */
-@Suppress("FunctionNaming", "LongMethod")
+@Suppress("FunctionNaming", "LongMethod", "LongParameterList")
 @Composable
 fun SongActionsSheet(
     track: Track,
     onDismiss: () -> Unit,
     onPicked: (Track) -> Unit = {},
+    extraActionLabel: String? = null,
+    onExtraAction: (() -> Unit)? = null,
     actions: TrackActionsViewModel = hiltViewModel(),
 ) {
     var pickPlaylist by remember { mutableStateOf(false) }
@@ -169,6 +171,8 @@ fun SongActionsSheet(
                                 ),
                             )
                         },
+                        extraActionLabel = extraActionLabel,
+                        onExtraAction = onExtraAction,
                     )
                 }
             }
@@ -188,6 +192,8 @@ private fun SongActionsMainContent(
     onPickArtist: () -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenAlbum: () -> Unit,
+    extraActionLabel: String? = null,
+    onExtraAction: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     Row(
@@ -256,6 +262,13 @@ private fun SongActionsMainContent(
             onPicked = onPicked,
             onDismiss = onDismiss,
         )
+    }
+    if (extraActionLabel != null && onExtraAction != null) {
+        HorizontalDivider(thickness = 1.dp, color = CliBeatsDivider)
+        SheetAction(Icons.Outlined.Delete, extraActionLabel) {
+            onExtraAction()
+            onDismiss()
+        }
     }
 }
 

@@ -17,7 +17,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 // Indentation: detekt 1.23.6 misparses ktlint_official @Inject constructor() style (false positive).
-@Suppress("Indentation")
+@Suppress("Indentation", "TooManyFunctions")
 @Singleton
 class HistoryRepositoryImpl
     @Inject
@@ -91,9 +91,21 @@ class HistoryRepositoryImpl
             }
         }
 
+        override fun getHistoryCountAsFlow(): Flow<Int> = historyDao.getTotalCountAsFlow()
+
+        override fun getOnlineHistoryCountAsFlow(): Flow<Int> = historyDao.getOnlineCountAsFlow()
+
+        override fun getLocalHistoryCountAsFlow(): Flow<Int> = historyDao.getLocalCountAsFlow()
+
         override suspend fun clearHistoryBefore(epochMs: Long) = historyDao.clearBefore(epochMs)
 
         override suspend fun clearAllHistory() = historyDao.clearAll()
+
+        override suspend fun clearOnlineHistory() = historyDao.deleteOnline()
+
+        override suspend fun clearLocalHistory() = historyDao.deleteLocal()
+
+        override suspend fun removeSongFromHistory(songId: String) = historyDao.deleteBySongId(songId)
 
         companion object {
             const val MAX_HISTORY_ROWS = 3_000

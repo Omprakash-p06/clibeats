@@ -25,6 +25,7 @@ internal fun sortTracks(
                     .then(byTitle),
             )
         TrackSort.A_TO_Z -> tracks.sortedWith(byTitle)
+        TrackSort.Z_TO_A -> tracks.sortedWith(byTitle.reversed())
         TrackSort.ARTIST ->
             tracks.sortedWith(
                 compareBy<Track> { it.artist.lowercase() }.thenBy { it.title.lowercase() },
@@ -143,6 +144,7 @@ private fun <T> sortGroups(
         // Played most recently first; never played ones keep the list's own order after them.
         GroupSort.RECENT -> groups.sortedWith(compareByDescending<T> { recent(it) })
         GroupSort.A_TO_Z -> groups.sortedWith(byName)
+        GroupSort.Z_TO_A -> groups.sortedWith(byName.reversed())
         GroupSort.MOST_PLAYED ->
             groups.sortedWith(compareByDescending<T> { plays(it) }.thenByDescending { songs(it) }.then(byName))
         GroupSort.MOST_SONGS ->

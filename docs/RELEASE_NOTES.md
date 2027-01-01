@@ -1,21 +1,19 @@
-# CLIBeats 3.1.0
+# CLIBeats 3.2.0
 
-## Your year in music
+## Privacy & anonymized data
 
-Open Year Recap on Home to swipe through your listening total, most-played tracks and top artists.
-The animated cards use history still stored on this device, up to the latest 3,000 entries.
-December shows the current year. From January through November you can revisit the previous year.
+- **Share anonymized data** in Settings → Account now matches the CLI settings style with a clear toggle and simple description.
+- Added a CLI consent dialog offering **Share**, **Ask later** (re-prompts every 3 days), or **Never** (permanently opts out).
+- Improved daily ping reliability so failed/offline plays don't silently burn the day's quota.
 
-## Playlists and offline music
+## Local library & downloads
 
-- Add YouTube Music songs to signed-in playlists from the song menu. YouTube must grant edit access.
-- Choose a download folder in Settings → Storage to play future downloads from your local library.
-  Repeated downloads reuse recognized files. Your existing private downloads stay where they are.
-  Removing a download from CLIBeats leaves files in your chosen folder intact.
-- Export skips matching filenames and writes tagged Opus audio directly to the destination.
+- **Accurate, faster rescan:** Externally deleted files (including from `Downloads/CLIBeats` and MediaStore) are reliably pruned on rescan, even when another configured folder is unavailable. Incremental rescan, MediaStore metadata fast-path, higher parallelism, and content-addressed album cover deduplication keep rescans sub-second for 100+ tracks.
+- **Native M4A (AAC) & Opus export:** Exports both Opus (`.opus`) and AAC (`.m4a`) streams losslessly with full title, artist, album, cover art, and synced/plain lyrics embedded.
+- **Deleted download fallback:** Going back to a deleted downloaded or local song now automatically resolves and plays its matched online YouTube Music equivalent instead of failing.
 
-## Privacy
+## Library, History & Charts
 
-Daily activity sharing is optional and off by default. In builds with a configured collector,
-Settings → Account explains how to contribute to the public daily count. Recap works independently
-and keeps listening history on the device.
+- **A–Z ↑ / Z–A ↓ sorting:** Added descending Z–A sorting (with descending fast-scrollbar support) everywhere A–Z sorting exists (Tracks, Artists, Albums, Folders, and Playlist Album sort).
+- **Centralized History controls:** Moved clearing for Playback History (all, online-only, or local-only), Recently Played, and Recent Searches into **Settings → History** behind CLI confirmation prompts, with individual removal available from song menus.
+- **Charts & Top 50 filtering:** Always shows Global and country-specific charts while hiding unselected language-specific charts (such as Haryanvi, Punjabi, or Tamil weekly videos unless those languages are selected).

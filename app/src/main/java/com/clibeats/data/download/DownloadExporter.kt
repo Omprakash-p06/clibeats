@@ -83,9 +83,9 @@ class DownloadExporter
                     existingNames = existingNames,
                     onProgress = onProgress,
                     redownload = redownload,
-                ) { bytes, targetName ->
+                ) { bytes, targetName, mimeType ->
                     copyFileToTree(bytes, parentDocUri, targetName)
-                    scanExportedDocument(parentDocUri, targetName, AUDIO_OGG_MIME)
+                    scanExportedDocument(parentDocUri, targetName, mimeType)
                 }
             }
 
@@ -106,15 +106,37 @@ class DownloadExporter
                     existingNames = existingNames,
                     onProgress = onProgress,
                     redownload = redownload,
-                ) { bytes, targetName ->
-                    copyFileToDefaultMusicFolder(bytes, targetName)
+                ) { bytes, targetName, mimeType ->
+                    copyFileToDefaultMusicFolder(bytes, targetName, mimeType)
                 }
             }
 
-        private fun ExportableDownload.exportName(): String {
+        private fun ExportableDownload.exportBaseName(): String {
             val (song, performer) = cleanCredits(title, artist)
-            return "${sanitizeBaseName(song, performer)}.opus"
+            return sanitizeBaseName(song, performer)
         }
+
+        private enum class ExportKind(
+            val extension: String,
+            val mimeType: String,
+        ) {
+            OPUS("opus", AUDIO_OGG_MIME),
+            M4A("m4a", AUDIO_MP4_MIME),
+        }
+
+        private fun detectExportKind(file: File): ExportKind? =
+            when {
+                OpusExport.sourceFormat(file) != null -> ExportKind.OPUS
+                isMp4File(file) -> ExportKind.M4A
+                else -> null
+            }
+
+        private fun isMp4File(file: File): Boolean =
+            runCatching {
+                val head = ByteArray(MP4_HEADER_BYTES)
+                val read = file.inputStream().use { it.read(head) }
+                read >= MP4_MIN_HEADER && String(head, MP4_FTYP_OFFSET, MP4_FTYP_LEN, Charsets.ISO_8859_1) == "ftyp"
+            }.getOrDefault(false)
 
         private suspend fun exportItems(
             songIds: Set<String>?,
@@ -122,32 +144,37 @@ class DownloadExporter
             existingNames: MutableSet<String>,
             onProgress: (String?) -> Unit,
             redownload: suspend (ExportableDownload) -> ExportableDownload?,
-            writeTarget: (ByteArray, String) -> Unit,
+            writeTarget: (ByteArray, String, String) -> Unit,
         ): ExportResult {
             val items = store.exportableDownloads(songIds).filter { it.providerId != "local" }
             val sources =
-                items.filterNot { it.exportName().lowercase() in existingNames }
-                    .associateWith { OpusExport.sourceFormat(it.file) }
+                items.filterNot { item ->
+                    val base = item.exportBaseName().lowercase()
+                    "$base.opus" in existingNames || "$base.m4a" in existingNames
+                }.associateWith { detectExportKind(it.file) }
             val skipped = items.size - sources.size
             val upgradeCount = sources.values.count { it == null }
             var exported = 0
             var redownloaded = 0
             var attempted = 0
-            for ((original, format) in sources) {
+            for ((original, kind) in sources) {
                 coroutineContext.ensureActive()
                 val item =
-                    if (format == null) {
+                    if (kind == null) {
                         attempted++
-                        onProgress("Re-downloading $attempted of $upgradeCount in Opus…")
+                        onProgress("Re-downloading $attempted of $upgradeCount…")
                         val replacement = redownload(original)
                         onProgress(null)
-                        if (replacement == null) continue
-                        redownloaded++
+                        if (replacement != null) redownloaded++
                         replacement
                     } else {
                         original
                     }
-                if (exportSong(item, existingNames, writeTarget)) exported++
+                val resolvedKind = item?.let { kind ?: detectExportKind(it.file) }
+                val ready = item != null && resolvedKind != null
+                if (ready && exportSong(item!!, resolvedKind!!, existingNames, writeTarget)) {
+                    exported++
+                }
             }
             return ExportResult(exported, sources.size - exported, folderLabel, redownloaded, skipped)
         }
@@ -155,20 +182,31 @@ class DownloadExporter
         @Suppress("ThrowsCount")
         private suspend fun exportSong(
             item: ExportableDownload,
+            kind: ExportKind,
             existingNames: MutableSet<String>,
-            writeTarget: (ByteArray, String) -> Unit,
+            writeTarget: (ByteArray, String, String) -> Unit,
         ): Boolean {
             return try {
-                val source = item.file.readBytes()
-                val opus = OpusExport.toOgg(source) ?: throw IOException("Could not remux Opus")
-                val metadata = buildExportMetadata(item.toTrack(), source)
+                val (remuxed, tagHint) =
+                    when (kind) {
+                        ExportKind.OPUS -> {
+                            val source = item.file.readBytes()
+                            val opus = OpusExport.toOgg(source) ?: throw IOException("Could not remux Opus")
+                            opus to "export.opus"
+                        }
+                        ExportKind.M4A -> {
+                            val bytes = readStandardM4aBytes(item.file)
+                            bytes to "export.m4a"
+                        }
+                    }
+                val metadata = buildExportMetadata(item.toTrack(), remuxed)
                 val tagged =
-                    AudioTagWriter.writeBytes(opus, "export.opus", metadata)
-                        ?: throw IOException("Could not write OpusTags")
+                    AudioTagWriter.writeBytes(remuxed, tagHint, metadata)
+                        ?: throw IOException("Could not write tags for $tagHint")
                 coroutineContext.ensureActive()
                 val baseName = sanitizeBaseName(metadata.title, metadata.artist)
-                val targetName = uniqueFileName(baseName, existingNames)
-                writeTarget(tagged, targetName)
+                val targetName = uniqueFileName(baseName, existingNames, kind.extension)
+                writeTarget(tagged, targetName, kind.mimeType)
                 existingNames.add(targetName.lowercase())
                 true
             } catch (e: CancellationException) {
@@ -176,6 +214,20 @@ class DownloadExporter
             } catch (e: Exception) {
                 DiagnosticLogger.logError("DownloadExporter", "EXPORT_FAILED", "${item.songId}: ${e.message}")
                 false
+            }
+        }
+
+        private fun readStandardM4aBytes(file: File): ByteArray {
+            if (!Mp4FastStartRemuxer.isFragmentedMp4(file)) return file.readBytes()
+            val temp = File.createTempFile("clibeats-m4a-", ".m4a", context.cacheDir)
+            return try {
+                if (Mp4FastStartRemuxer.remuxToStandardM4a(file, temp) && temp.length() > 0L) {
+                    temp.readBytes()
+                } else {
+                    file.readBytes()
+                }
+            } finally {
+                temp.delete()
             }
         }
 
@@ -355,13 +407,14 @@ class DownloadExporter
         private fun copyFileToDefaultMusicFolder(
             bytes: ByteArray,
             displayName: String,
+            mimeType: String = AUDIO_OGG_MIME,
         ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = context.contentResolver
                 val values =
                     ContentValues().apply {
                         put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
-                        put(MediaStore.Audio.Media.MIME_TYPE, AUDIO_OGG_MIME)
+                        put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
                         put(MediaStore.Audio.Media.RELATIVE_PATH, DEFAULT_EXPORT_RELATIVE_PATH)
                         put(MediaStore.Audio.Media.IS_MUSIC, 1)
                         put(MediaStore.Audio.Media.IS_PENDING, 1)
@@ -393,7 +446,7 @@ class DownloadExporter
                 MediaScannerConnection.scanFile(
                     context,
                     arrayOf(targetFile.absolutePath),
-                    arrayOf(AUDIO_OGG_MIME),
+                    arrayOf(mimeType),
                     null,
                 )
             }
@@ -437,6 +490,11 @@ class DownloadExporter
             const val DEFAULT_EXPORT_FOLDER_LABEL = "Music/$DEFAULT_EXPORT_SUBDIR"
             private const val DEFAULT_EXPORT_RELATIVE_PATH = "$DEFAULT_EXPORT_FOLDER_LABEL/"
             private const val AUDIO_OGG_MIME = "audio/ogg"
+            private const val AUDIO_MP4_MIME = "audio/mp4"
+            private const val MP4_HEADER_BYTES = 12
+            private const val MP4_MIN_HEADER = 8
+            private const val MP4_FTYP_OFFSET = 4
+            private const val MP4_FTYP_LEN = 4
             private const val MAX_COVER_BYTES = 300_000
             private const val MAX_BASE_NAME = 120
             private const val COVER_FETCH_TIMEOUT_MS = 3_000L
@@ -466,14 +524,15 @@ class DownloadExporter
             internal fun uniqueFileName(
                 baseName: String,
                 existingNamesLowercase: Set<String>,
+                extension: String = "opus",
             ): String {
                 var candidate = baseName
                 var suffix = 2
-                while ("$candidate.opus".lowercase() in existingNamesLowercase) {
+                while ("$candidate.$extension".lowercase() in existingNamesLowercase) {
                     candidate = "$baseName ($suffix)"
                     suffix++
                 }
-                return "$candidate.opus"
+                return "$candidate.$extension"
             }
 
             internal fun exportMimeType(

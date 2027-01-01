@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Swipe
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -110,6 +111,10 @@ fun SettingsScreen(
     val liveCache by viewModel.cacheUsage.collectAsStateWithLifecycle()
     val artworkCacheMb by viewModel.artworkCacheMb.collectAsStateWithLifecycle()
     val downloadedBytes by viewModel.downloadedBytes.collectAsStateWithLifecycle()
+    val historyTotalCount by viewModel.historyTotalCount.collectAsStateWithLifecycle()
+    val historyOnlineCount by viewModel.historyOnlineCount.collectAsStateWithLifecycle()
+    val historyLocalCount by viewModel.historyLocalCount.collectAsStateWithLifecycle()
+    val recentSearchCount by viewModel.recentSearchCount.collectAsStateWithLifecycle()
     val lyricsCount by viewModel.lyricsCount.collectAsStateWithLifecycle()
     val lyricsBytes by viewModel.lyricsBytes.collectAsStateWithLifecycle()
     val downloadedItems by viewModel.downloadedSongItems.collectAsStateWithLifecycle()
@@ -350,6 +355,9 @@ fun SettingsScreen(
                         storage =
                             appStorage?.let { "${formatSize(it.total)} used · ${formatSize(it.clearable)} clearable" }
                                 ?: (formatSize(cacheUsage.artworkBytes + cacheUsage.songBytes + lyricsBytes) + " used"),
+                        history =
+                            "$historyTotalCount ${if (historyTotalCount == 1) "play" else "plays"} · " +
+                                "$recentSearchCount recent ${if (recentSearchCount == 1) "search" else "searches"}",
                         downloads =
                             if (downloadedItems.isEmpty()) {
                                 "Nothing downloaded yet"
@@ -403,25 +411,23 @@ fun SettingsScreen(
                                 onSignedIn = viewModel::onYouTubeSignedIn,
                                 onSignOut = viewModel::signOutYouTube,
                             )
-                            viewModel.dailyUsage?.let { usage ->
-                                var enabled by remember { mutableStateOf(usage.enabled) }
-                                val endpoint = BuildConfig.USAGE_URL
-                                Text(
-                                    if (endpoint.isEmpty()) {
-                                        "Daily activity sharing is unavailable in this build."
-                                    } else {
-                                        "Share daily activity? After playback, send one empty request per UTC day " +
-                                            "to $endpoint for the public README count. The server sees your IP. " +
-                                            "No songs, account or device ID are sent. Turn off anytime."
-                                    },
-                                )
-                                androidx.compose.material3.Switch(
-                                    checked = enabled,
-                                    enabled = endpoint.isNotEmpty(),
-                                    onCheckedChange = {
-                                        usage.enabled = it
-                                        enabled = it
-                                    },
+                            Spacer(Modifier.height(12.dp))
+                            val shareData by viewModel.shareAnonymizedData.collectAsStateWithLifecycle()
+                            val available = viewModel.isAnonymizedDataAvailable
+                            SettingsPanel(label = "Privacy") {
+                                SettingsSwitchRow(
+                                    icon = null,
+                                    title = "Share anonymized data",
+                                    summary =
+                                        if (available) {
+                                            "Send one anonymous daily ping when you play music to help count " +
+                                                "active listeners. No songs, account, or device IDs are collected."
+                                        } else {
+                                            "Anonymized daily activity sharing is unavailable in this build."
+                                        },
+                                    checked = shareData,
+                                    enabled = available,
+                                    onCheckedChange = viewModel::setShareAnonymizedData,
                                 )
                             }
                         }
@@ -493,6 +499,18 @@ fun SettingsScreen(
                                     ),
                             )
                         }
+                        SettingsSection.HISTORY ->
+                            HistorySettingsBlock(
+                                totalPlays = historyTotalCount,
+                                onlinePlays = historyOnlineCount,
+                                localPlays = historyLocalCount,
+                                recentSearchCount = recentSearchCount,
+                                onClearAllPlaybackHistory = viewModel::clearAllPlaybackHistory,
+                                onClearOnlineHistory = viewModel::clearOnlinePlaybackHistory,
+                                onClearLocalHistory = viewModel::clearLocalPlaybackHistory,
+                                onClearRecentlyPlayed = viewModel::clearRecentlyPlayed,
+                                onClearRecentSearches = viewModel::clearRecentSearches,
+                            )
                         SettingsSection.BACKUP ->
                             BackupSettingsBlock(
                                 lastBackupAt = lastBackupAt,
@@ -570,6 +588,7 @@ private class SettingsSummary(
     val gestures: String,
     val streaming: String,
     val storage: String,
+    val history: String,
     val downloads: String,
     val backup: String,
 )
@@ -643,6 +662,11 @@ private fun SettingsList(
                     {
                         SettingsNavRow(Icons.Outlined.Storage, "Storage & cache", summary.storage) {
                             onOpen(SettingsSection.STORAGE)
+                        }
+                    },
+                    {
+                        SettingsNavRow(Icons.Outlined.History, "History", summary.history) {
+                            onOpen(SettingsSection.HISTORY)
                         }
                     },
                     {

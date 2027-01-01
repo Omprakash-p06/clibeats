@@ -155,6 +155,7 @@ internal class StreamRecovery(
         track: Track,
         index: Int,
         failed: () -> Unit,
+        onRescued: (Track) -> Unit = {},
     ) {
         pending?.cancel()
         val failedItem = player.currentMediaItem
@@ -162,16 +163,19 @@ internal class StreamRecovery(
         val seekGen = seekGenerationProvider()
         pending =
             scope.launch {
-                val fallbackUrl = withContext(Dispatchers.IO) { resolver.resolveFallbackByMetadata(track) }
+                val online = withContext(Dispatchers.IO) { resolver.resolveOnlineEquivalent(track) }
                 // A slow search must never take over from a skip, seek, queue change or manual retry.
                 if (!stillMatches(failedItem, index, generation, seekGen)) return@launch
-                if (player.playbackState != Player.STATE_IDLE) return@launch
-                if (fallbackUrl != null) {
-                    val rescued = track.copy(streamUrl = fallbackUrl)
-                    queue.replaceTrackAt(index, rescued)
-                    val item = PlayerMediaBridge.buildMediaItem(rescued, null, fallbackUrl)
-                    DiagnosticLogger.logRecovery("STREAM_RESCUE_OK", "track=${track.id} pos=${player.currentPosition}")
+                if (online != null) {
+                    val swapped = online.copy(streamUrl = null)
+                    queue.replaceTrackAt(index, swapped)
+                    val item = PlayerMediaBridge.buildMediaItem(swapped, null)
+                    DiagnosticLogger.logRecovery(
+                        "STREAM_RESCUE_OK",
+                        "track=${track.id}->${swapped.id} pos=${player.currentPosition}",
+                    )
                     PlayerMediaBridge.retryAtCurrentPosition(player, index, item)
+                    onRescued(swapped)
                 } else {
                     failed()
                 }

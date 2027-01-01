@@ -240,6 +240,17 @@ class AppPreferences
             }
         }
 
+        suspend fun removeRecentSearchTrack(trackId: String) {
+            dataStore.edit { prefs ->
+                val updated = RecentSearches.remove(RecentSearches.decode(prefs[Keys.RECENT_SEARCH_TRACKS]), trackId)
+                if (updated.isEmpty()) {
+                    prefs.remove(Keys.RECENT_SEARCH_TRACKS)
+                } else {
+                    prefs[Keys.RECENT_SEARCH_TRACKS] = RecentSearches.encode(updated)
+                }
+            }
+        }
+
         suspend fun clearRecentSearchTracks() {
             dataStore.edit { it.remove(Keys.RECENT_SEARCH_TRACKS) }
         }

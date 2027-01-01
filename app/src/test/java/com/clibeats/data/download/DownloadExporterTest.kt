@@ -28,9 +28,11 @@ class DownloadExporterTest {
 
     @Test
     fun `uniqueFileName appends numeric suffix on collision case-insensitively`() {
-        val existing = setOf("track - artist.opus", "track - artist (2).lrc")
+        val existing = setOf("track - artist.opus", "track - artist (2).lrc", "track - artist.m4a")
         assertThat(DownloadExporter.uniqueFileName("Track - Artist", existing))
             .isEqualTo("Track - Artist (2).opus")
+        assertThat(DownloadExporter.uniqueFileName("Track - Artist", existing, extension = "m4a"))
+            .isEqualTo("Track - Artist (2).m4a")
     }
 
     @Test

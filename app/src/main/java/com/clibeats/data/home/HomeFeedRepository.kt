@@ -116,7 +116,7 @@ class HomeFeedRepository
             withContext(Dispatchers.IO) {
                 val signedIn = isSignedIn
                 val authScope = if (signedIn) "auth" else "anon"
-                val pageKey = "$authScope|" + languages.map { it.name }.sorted().joinToString(",")
+                val pageKey = "$PAGE_CACHE_VERSION|$authScope|" + languages.map { it.name }.sorted().joinToString(",")
                 if (moodParams == null && !refresh) {
                     savedPage(pageKey)?.let { saved ->
                         lastHomePlaylists = homePlaylists(saved.shelves)
@@ -370,6 +370,7 @@ class HomeFeedRepository
          * - Spotify Top 50 charts are ONLY included when signed in (placed AFTER YouTube charts),
          *   eliminating anonymous mobile-data search bursts completely.
          */
+        @Suppress("LongMethod")
         private suspend fun chartsRows(
             languages: Set<HomeLanguage>,
             refresh: Boolean,
@@ -424,9 +425,20 @@ class HomeFeedRepository
                     countries.flatMap { byCountry[it].orEmpty() }
                         .distinctBy { it.browseId }
                         .ifEmpty { homeCards }
-                val spotifyCards = spotifyDeferred.awaitAll().filterNotNull()
+                val filteredYouTubeCards =
+                    filterChartCards(
+                        cards = youTubeCards,
+                        languages = languages,
+                        homeCountryName = place,
+                    )
+                val spotifyCards =
+                    filterChartCards(
+                        cards = spotifyDeferred.awaitAll().filterNotNull(),
+                        languages = languages,
+                        homeCountryName = place,
+                    )
                 // YouTube Music charts first, then Spotify Top 50 charts (signed-in only).
-                val cards = (youTubeCards + spotifyCards).distinctBy { it.browseId }
+                val cards = (filteredYouTubeCards + spotifyCards).distinctBy { it.browseId }
                 val chartsTitle = if (signedIn) CHARTS_TITLE_AUTH else CHARTS_TITLE_ANON
                 val chartsStrap = if (signedIn) CHARTS_STRAP_AUTH else CHARTS_STRAP_ANON
                 val chartsRow = cards.takeIf { it.isNotEmpty() }?.let { HomeShelf(chartsTitle, chartsStrap, it) }
@@ -521,17 +533,19 @@ class HomeFeedRepository
             country: String,
             languages: Set<HomeLanguage>,
         ): List<HomeItem.Collection> {
-            val cards =
+            val rawCards =
                 youTube.browse(BrowseRequest.charts(country)).contents?.homeShelves().orEmpty()
                     .flatMap { it.items }
                     .filterIsInstance<HomeItem.Collection>()
                     .filter { it.kind == CollectionKind.PLAYLIST }
+            val homeCountryName = UserLocale.countryName.ifBlank { UserLocale.gl }
+            val cards = filterChartCards(rawCards, languages, homeCountryName)
             val general =
                 cards.filter { card -> GENERAL_CHARTS.any { card.title.contains(it, ignoreCase = true) } }
             val perLanguage =
                 cards.filter { card ->
-                    card.title.startsWith(WEEKLY_CHART, ignoreCase = true) &&
-                        languages.any { card.title.endsWith(it.label, ignoreCase = true) }
+                    card.title.contains(WEEKLY_CHART, ignoreCase = true) &&
+                        languages.any { card.title.contains(it.label, ignoreCase = true) }
                 }
             val combined = (general + perLanguage).distinctBy { it.browseId }
             val extras = cards.filterNot { c -> combined.any { it.browseId == c.browseId } }
@@ -624,6 +638,7 @@ class HomeFeedRepository
             private const val EXPLORE_TRENDING_KEY = "explore:trending_songs"
             private const val CACHE_FILE = "home_feed.json"
             private const val PAGE_FILE = "home_page_day.json"
+            private const val PAGE_CACHE_VERSION = "v2"
             private const val PAGE_MAX_AGE_MS = 24L * 60 * 60 * 1000
             private const val MAX_CONTINUATIONS_AUTH = 4
             private const val MAX_CONTINUATIONS_ANON = 1
@@ -658,5 +673,34 @@ class HomeFeedRepository
             private const val TRACKS_PER_NEW_RELEASE = 4
             private const val MATCH_PARALLEL = 2
             private const val CHART_MATCH_PACING_MS = 250L
+
+            /**
+             * Filters chart cards so global and country-specific charts always appear, while any
+             * language-specific chart (such as "Top Weekly Videos - Haryanvi", "Punjabi", or "Tamil")
+             * is shown ONLY when the user has explicitly selected that language.
+             */
+            internal fun filterChartCards(
+                cards: List<HomeItem.Collection>,
+                languages: Set<HomeLanguage>,
+                homeCountryName: String = "",
+            ): List<HomeItem.Collection> {
+                val allowedCodes = languages.flatMapTo(HashSet()) { it.codes }
+                return cards.filter { card ->
+                    val detected = HomeLanguageFilter.languageOf(card.title, card.subtitle)
+                    val isWeeklyLanguageChart = card.title.contains(WEEKLY_CHART, ignoreCase = true)
+                    when {
+                        isWeeklyLanguageChart ->
+                            languages.isNotEmpty() && (
+                                languages.any { card.title.contains(it.label, ignoreCase = true) } ||
+                                    (detected.isNotEmpty() && detected.any { it in allowedCodes })
+                            )
+                        detected.isEmpty() -> true
+                        languages.isNotEmpty() -> detected.any { it in allowedCodes }
+                        homeCountryName.isNotBlank() &&
+                            card.title.contains(homeCountryName, ignoreCase = true) -> true
+                        else -> false
+                    }
+                }
+            }
         }
     }

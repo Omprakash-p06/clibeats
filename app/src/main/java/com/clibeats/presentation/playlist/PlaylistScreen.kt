@@ -556,6 +556,7 @@ internal enum class SongSort(
     ARTIST_ASC("Artist A → Z", "ARTIST A→Z"),
     ARTIST_DESC("Artist Z → A", "ARTIST Z→A"),
     ALBUM_ASC("Album A → Z", "ALBUM A→Z"),
+    ALBUM_DESC("Album Z → A", "ALBUM Z→A"),
     DURATION_SHORT("Shortest first", "SHORTEST"),
     DURATION_LONG("Longest first", "LONGEST"),
 }
@@ -585,6 +586,7 @@ internal fun sortSongs(
         SongSort.ARTIST_ASC -> tracks.sortedWith(byArtist)
         SongSort.ARTIST_DESC -> tracks.sortedWith(byArtist.reversed())
         SongSort.ALBUM_ASC -> tracks.sortedWith(byAlbum)
+        SongSort.ALBUM_DESC -> tracks.sortedWith(byAlbum.reversed())
         SongSort.DURATION_SHORT ->
             tracks.sortedWith(
                 compareBy<Track> { if (it.durationMs > 0L) it.durationMs else Long.MAX_VALUE }.then(byTitle),

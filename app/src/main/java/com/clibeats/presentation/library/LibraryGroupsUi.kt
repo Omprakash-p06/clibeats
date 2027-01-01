@@ -142,12 +142,13 @@ internal fun GroupBrowser(
     sort: GroupSort,
     gridState: LazyGridState,
 ) {
-    val alphabetical = sort == GroupSort.A_TO_Z
+    val alphabetical = sort == GroupSort.A_TO_Z || sort == GroupSort.Z_TO_A
     AlphabetFastScrollbar(
         gridState = gridState,
         labels = entries.map { it.title },
         alphabetical = alphabetical,
         enabled = alphabetical,
+        descending = sort == GroupSort.Z_TO_A,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyVerticalGrid(

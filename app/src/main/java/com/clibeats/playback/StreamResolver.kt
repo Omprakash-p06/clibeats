@@ -172,30 +172,75 @@ class StreamResolver
             }
 
         /**
+         * Matches a deleted local/downloaded song to its playable online YouTube Music equivalent
+         * using [com.clibeats.data.importer.TrackMatcher] (title, artist, album, and duration).
+         * Returns the matched online [Track] (with clean YouTube ID, artwork, and metadata) or null.
+         */
+        @Suppress("ReturnCount")
+        suspend fun resolveOnlineEquivalent(track: Track): Track? {
+            val cleanTitle = track.title.trim()
+            if (cleanTitle.isBlank() || networkMonitor?.isOnline?.value == false) return null
+            val yt = providerRegistry.getProvider(YOUTUBE_PROVIDER_ID) ?: return null
+            val cleanArtist = cleanPlaceholderTag(track.artist, "Unknown Artist")
+            val cleanAlbum = cleanPlaceholderTag(track.album, "Unknown Album")
+            val query = listOf(cleanTitle, cleanArtist).filter(String::isNotBlank).joinToString(" ")
+            val candidates =
+                (runCatching { yt.search(query, FALLBACK_SEARCH_LIMIT) }.getOrNull() as? ProviderResult.Success)
+                    ?.data
+                    .orEmpty()
+                    .filter { it.id != track.id && it.providerId != LOCAL_PROVIDER_ID }
+            if (candidates.isEmpty()) return null
+
+            val ordered = rankOnlineCandidates(cleanTitle, cleanArtist, cleanAlbum, track.durationMs, candidates)
+            for (candidate in ordered.take(MAX_FALLBACK_CANDIDATES)) {
+                val stream = runCatching { yt.stream(candidate.id) }.getOrNull()
+                if (stream is ProviderResult.Success && stream.data.isNotBlank()) {
+                    return candidate.copy(streamUrl = null)
+                }
+                if (stream is ProviderResult.Error && stream.cause is PlaybackException.BotCheckFailed) break
+            }
+            return null
+        }
+
+        private fun cleanPlaceholderTag(
+            value: String,
+            placeholder: String,
+        ): String = value.trim().takeUnless { it.isBlank() || it.equals(placeholder, ignoreCase = true) }.orEmpty()
+
+        private fun rankOnlineCandidates(
+            title: String,
+            artist: String,
+            album: String,
+            durationMs: Long,
+            candidates: List<Track>,
+        ): List<Track> {
+            val querySong =
+                com.clibeats.data.importer.SpotifySong(
+                    title = title,
+                    artists = artist.split(",").map(String::trim).filter(String::isNotEmpty),
+                    album = album,
+                    durationMs = durationMs,
+                )
+            val best =
+                com.clibeats.data.importer.TrackMatcher.pick(querySong, candidates, allowClosest = false)
+                    ?: com.clibeats.data.importer.TrackMatcher.pick(querySong, candidates, allowClosest = true)
+            return buildList {
+                if (best != null) add(best)
+                candidates.forEach { if (it.id != best?.id) add(it) }
+            }
+        }
+
+        /**
          * Ultimate fallback when a track's original ID or local file fails to open: searches
          * YouTube Music by `"<title> <artist>"` and resolves an alternate playable stream so
          * previously played or saved songs don't get skipped.
          */
         @Suppress("ReturnCount")
         suspend fun resolveFallbackByMetadata(track: Track): String? {
-            if (track.title.isBlank() || networkMonitor?.isOnline?.value == false) return null
+            val matched = resolveOnlineEquivalent(track) ?: return null
             val yt = providerRegistry.getProvider(YOUTUBE_PROVIDER_ID) ?: return null
-            val query = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
-            val candidates =
-                (runCatching { yt.search(query, FALLBACK_SEARCH_LIMIT) }.getOrNull() as? ProviderResult.Success)
-                    ?.data
-                    .orEmpty()
-                    .filter { it.id != track.id }
-            for (candidate in candidates.take(MAX_FALLBACK_CANDIDATES)) {
-                val stream = runCatching { yt.stream(candidate.id) }.getOrNull()
-                if (stream is ProviderResult.Success && stream.data.isNotBlank()) {
-                    return stream.data
-                }
-                if (stream is ProviderResult.Error && stream.cause is PlaybackException.BotCheckFailed) {
-                    break
-                }
-            }
-            return null
+            val stream = runCatching { yt.stream(matched.id) }.getOrNull()
+            return (stream as? ProviderResult.Success)?.data?.takeIf { it.isNotBlank() }
         }
 
         fun knownBitrateKbps(

@@ -290,7 +290,7 @@ internal fun DownloadsSettingsBlock(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "Opus (.opus) with title, artist, album, cover and available lyrics embedded.",
+                text = "Lossless Opus (.opus) or AAC (.m4a) with title, artist, album, cover, and lyrics embedded.",
                 style = MaterialTheme.typography.labelSmall,
                 color = accent,
             )

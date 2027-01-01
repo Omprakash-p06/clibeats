@@ -130,6 +130,7 @@ fun LibraryScreen(
     val trackSort by viewModel.trackSort.collectAsStateWithLifecycle()
     val artistSort by viewModel.artistSort.collectAsStateWithLifecycle()
     val albumSort by viewModel.albumSort.collectAsStateWithLifecycle()
+    val folderSort by viewModel.folderSort.collectAsStateWithLifecycle()
     val groupView by viewModel.groupView.collectAsStateWithLifecycle()
     val trackView by viewModel.trackView.collectAsStateWithLifecycle()
     val sourceFilter by viewModel.sourceFilter.collectAsStateWithLifecycle()
@@ -156,14 +157,26 @@ fun LibraryScreen(
                 buildString {
                     append("> $count ${if (count == 1) "folder" else "folders"}")
                     if (plCount > 0) append(" · $plCount ${if (plCount == 1) "playlist" else "playlists"}")
-                    append(" · A–Z")
                 }
-            Text(
-                text = summary,
-                style = MaterialTheme.typography.labelSmall,
-                color = CliBeatsTextSecondary,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CliBeatsTextSecondary,
+                )
+                CompactSortChip(
+                    command = "sort --folders",
+                    currentLabel = folderSort.label,
+                    options = GroupSort.entries,
+                    optionLabel = { it.label },
+                    isSelected = { it == folderSort },
+                    onSelect = viewModel::setFolderSort,
+                )
+            }
         } else {
             LibraryControlBar(
                 mode = mode,
@@ -260,6 +273,7 @@ fun LibraryScreen(
                             FolderBrowser(
                                 folders = currentState.folders,
                                 localPlaylists = currentState.localFolderPlaylists,
+                                folderSort = folderSort,
                                 listState = foldersListState,
                                 onOpenFolder = { folder -> viewModel.open(OpenedGroup.Folder(folder.path)) },
                                 onPlayFolder = { folder -> viewModel.playGroup(folder.tracks, 0, folder.name) },
@@ -407,7 +421,8 @@ private fun TracksList(
     onLongPress: (Track) -> Unit,
     onSwipeLeft: (Track) -> Unit,
 ) {
-    val alphabetical = sort == TrackSort.A_TO_Z || sort == TrackSort.ARTIST
+    val alphabetical = sort == TrackSort.A_TO_Z || sort == TrackSort.Z_TO_A || sort == TrackSort.ARTIST
+    val descending = sort == TrackSort.Z_TO_A
     val scrollLabels =
         if (sort == TrackSort.ARTIST) {
             tracks.map { it.artist }
@@ -420,6 +435,7 @@ private fun TracksList(
             labels = scrollLabels,
             alphabetical = alphabetical,
             enabled = alphabetical,
+            descending = descending,
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyVerticalGrid(
@@ -449,6 +465,7 @@ private fun TracksList(
         alphabetical = alphabetical,
         enabled = alphabetical,
         headerOffset = if (large) 0 else 1,
+        descending = descending,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {

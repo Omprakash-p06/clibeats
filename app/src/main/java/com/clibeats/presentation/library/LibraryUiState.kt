@@ -41,22 +41,24 @@ data class AlbumGroup(
     val key: String get() = "${title.lowercase()}|${artist.lowercase()}"
 }
 
-/** How Tracks (and tracks inside a Folder) are ordered: Recent default, then A–Z, Artist, Most Played. */
+/** How Tracks (and tracks inside a Folder) are ordered: Recent default, then A–Z ↑, Z–A ↓, Artist, Most Played. */
 enum class TrackSort(
     val label: String,
 ) {
     RECENT("RECENT"),
-    A_TO_Z("A–Z"),
+    A_TO_Z("A–Z ↑"),
+    Z_TO_A("Z–A ↓"),
     ARTIST("ARTIST"),
     MOST_PLAYED("MOST PLAYED"),
 }
 
-/** How Artists and Albums are ordered: Recent, A–Z, Most Played, Most Songs. */
+/** How Artists, Albums, and Folders are ordered: Recent, A–Z ↑, Z–A ↓, Most Played, Most Songs. */
 enum class GroupSort(
     val label: String,
 ) {
     RECENT("RECENT"),
-    A_TO_Z("A–Z"),
+    A_TO_Z("A–Z ↑"),
+    Z_TO_A("Z–A ↓"),
     MOST_PLAYED("MOST PLAYED"),
     MOST_SONGS("MOST SONGS"),
 }

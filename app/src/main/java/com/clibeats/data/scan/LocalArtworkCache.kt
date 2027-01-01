@@ -8,13 +8,16 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Keeps covers extracted from local files across app runs, without including them in Android Auto Backup.
- * Covers are stored at most [MAX_COVER_SIDE] pixels wide (JPEG): embedded pictures are often several MB each,
- * far more than a phone screen shows.
+ * Covers are content-addressed by image hash so tracks sharing an album cover decode, scale, and store
+ * the image once instead of repeating work for every track.
  */
 internal class LocalArtworkCache(private val context: Context) {
+    private val inflightLocks = ConcurrentHashMap<String, Any>()
+
     private fun directory(): File = localArtworkDir(context)
 
     fun hasUsableArtwork(url: String?): Boolean = url == null || cachedFile(url)?.isFile == true
@@ -23,26 +26,25 @@ internal class LocalArtworkCache(private val context: Context) {
         url?.let(Uri::parse)?.takeIf { it.scheme == "file" }?.path?.let(::File)
             ?.takeIf { it.parentFile == directory() }
 
-    fun delete(url: String?) {
-        runCatching { cachedFile(url)?.delete() }
-    }
-
     fun save(
-        id: String,
+        @Suppress("UNUSED_PARAMETER") id: String,
         bytes: ByteArray,
     ): String? =
         runCatching {
-            // Identical covers reuse the same file. An edit gets a new URL for the image cache.
-            val songKey = UUID.nameUUIDFromBytes(id.toByteArray())
-            val coverKey = UUID.nameUUIDFromBytes(bytes)
-            val file = File(directory(), "$songKey-$coverKey.img")
-            if (!file.isFile) {
-                file.parentFile?.mkdirs()
-                try {
-                    file.writeBytes(shrinkCover(bytes))
-                } catch (e: IOException) {
-                    file.delete()
-                    throw e
+            // Content-addressed by cover bytes: every track in an album with identical art reuses the same file.
+            val coverKey = UUID.nameUUIDFromBytes(bytes).toString()
+            val file = File(directory(), "cover-$coverKey.img")
+            if (file.isFile) return@runCatching Uri.fromFile(file).toString()
+            val lock = inflightLocks.computeIfAbsent(coverKey) { Any() }
+            synchronized(lock) {
+                if (!file.isFile) {
+                    file.parentFile?.mkdirs()
+                    try {
+                        file.writeBytes(shrinkCover(bytes))
+                    } catch (e: IOException) {
+                        file.delete()
+                        throw e
+                    }
                 }
             }
             Uri.fromFile(file).toString()
@@ -51,16 +53,22 @@ internal class LocalArtworkCache(private val context: Context) {
     /** Deletes cover files no song points to any more (left behind by edited or removed songs). */
     fun deleteUnused(usedUrls: Collection<String?>) {
         val used = usedUrls.mapNotNullTo(HashSet()) { url -> cachedFile(url)?.name }
-        directory().listFiles()?.forEach { file -> if (file.name !in used) file.delete() }
+        directory().listFiles()?.forEach { file ->
+            if (file.name != SHRUNK_MARKER && file.name !in used) file.delete()
+        }
     }
 
     /**
-     * Shrinks covers saved full size by older versions, in place (same file, same URL). Covers already small
-     * enough are left alone, so after the first time this only looks at file sizes.
+     * One-time migration shrinking covers saved full size by older versions in place.
+     * Skipped immediately once completed so rescans don't re-stat every cover file.
      */
-    fun shrinkSaved() {
-        directory().listFiles()?.forEach { file ->
-            if (file.length() <= SMALL_ENOUGH_BYTES) return@forEach
+    fun shrinkSavedOnce() {
+        val dir = directory()
+        val marker = File(dir, SHRUNK_MARKER)
+        if (marker.isFile) return
+        if (!dir.isDirectory) return
+        dir.listFiles()?.forEach { file ->
+            if (file.name == SHRUNK_MARKER || file.length() <= SMALL_ENOUGH_BYTES) return@forEach
             runCatching {
                 val smaller = shrinkCover(file.readBytes())
                 if (smaller.size < file.length()) {
@@ -73,6 +81,7 @@ internal class LocalArtworkCache(private val context: Context) {
                 }
             }
         }
+        runCatching { marker.createNewFile() }
     }
 }
 
@@ -115,6 +124,7 @@ internal fun shrinkCover(bytes: ByteArray): ByteArray {
 }
 
 internal const val ARTWORK_DIR = "local_artwork"
+private const val SHRUNK_MARKER = ".shrunk_v1"
 private const val MAX_COVER_SIDE = 1000
 private const val JPEG_QUALITY = 88
 private const val SMALL_ENOUGH_BYTES = 300L * 1024

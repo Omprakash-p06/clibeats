@@ -67,7 +67,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.clibeats.domain.model.HomeItem
 import com.clibeats.domain.model.Track
 import com.clibeats.presentation.component.AddToPlaylistDialog
-import com.clibeats.presentation.component.CliConfirmDialog
 import com.clibeats.presentation.component.ProviderSwitcher
 import com.clibeats.presentation.component.SongActionsSheet
 import com.clibeats.presentation.component.SongTableHeader
@@ -114,6 +113,7 @@ fun SearchScreen(
     val activeProviderId by viewModel.activeProviderId.collectAsStateWithLifecycle()
     var playlistPickerTrack by remember { mutableStateOf<Track?>(null) }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
+    var menuFromRecentSearch by remember { mutableStateOf(false) }
     val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
     val playlists by viewModel.playlistResults.collectAsStateWithLifecycle()
     val playlistStatus by viewModel.playlistStatus.collectAsStateWithLifecycle()
@@ -121,7 +121,6 @@ fun SearchScreen(
     val opened by viewModel.opened.collectAsStateWithLifecycle()
     val resultsListState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
-    var confirmClearRecent by remember { mutableStateOf(false) }
     val isLocal = activeProviderId == UnifiedSearchMerger.LOCAL_PROVIDER_ID
 
     LaunchedEffect(toggleSourceRequested) {
@@ -133,16 +132,6 @@ fun SearchScreen(
             }
             onToggleSourceHandled()
         }
-    }
-
-    if (confirmClearRecent) {
-        CliConfirmDialog(
-            command = "clear --recent-searches",
-            message = "Clear all recent searches?",
-            confirmLabel = "Clear",
-            onConfirm = viewModel::clearRecentSearches,
-            onDismiss = { confirmClearRecent = false },
-        )
     }
 
     opened?.let { collection ->
@@ -216,7 +205,6 @@ fun SearchScreen(
                         downloadedIds = downloadedIds,
                         playingTrackId = playingId,
                         onTrackClick = { index -> viewModel.onPlayRecent(filteredRecent, index) },
-                        onClear = { confirmClearRecent = true },
                         onAddToQueue = { track ->
                             trackActions.swipeRight(track)
                             viewModel.rememberPick(track)
@@ -225,7 +213,10 @@ fun SearchScreen(
                             trackActions.swipeLeft(track)
                             viewModel.rememberPick(track)
                         },
-                        onMore = { menuTrack = it },
+                        onMore = {
+                            menuFromRecentSearch = true
+                            menuTrack = it
+                        },
                     )
                 }
                 return@TuiBlock
@@ -282,7 +273,21 @@ fun SearchScreen(
         AddToPlaylistDialog(track = track, onDismiss = { playlistPickerTrack = null })
     }
     menuTrack?.let { track ->
-        SongActionsSheet(track = track, onDismiss = { menuTrack = null }, onPicked = viewModel::rememberPick)
+        SongActionsSheet(
+            track = track,
+            onDismiss = {
+                menuTrack = null
+                menuFromRecentSearch = false
+            },
+            onPicked = viewModel::rememberPick,
+            extraActionLabel = if (menuFromRecentSearch) "Remove from recent searches" else null,
+            onExtraAction =
+                if (menuFromRecentSearch) {
+                    { viewModel.removeRecentSearch(track.id) }
+                } else {
+                    null
+                },
+        )
     }
 }
 
@@ -293,7 +298,6 @@ private fun RecentSearchesList(
     downloadedIds: Set<String> = emptySet(),
     playingTrackId: String? = null,
     onTrackClick: (Int) -> Unit,
-    onClear: () -> Unit,
     onAddToQueue: (Track) -> Unit,
     onFavorite: (Track) -> Unit,
     onMore: (Track) -> Unit,
@@ -307,12 +311,6 @@ private fun RecentSearchesList(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(text = "> RECENT SEARCHES", style = MaterialTheme.typography.labelMedium, color = accent)
-                Text(
-                    text = "[ CLEAR ]",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = CliBeatsTextSecondary,
-                    modifier = Modifier.clickable(onClick = onClear).padding(8.dp),
-                )
             }
         }
         itemsIndexed(

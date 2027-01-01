@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.clibeats.domain.model.Track
-import com.clibeats.presentation.component.CliConfirmDialog
 import com.clibeats.presentation.component.FastLongPress
 import com.clibeats.presentation.component.SongActionsSheet
 import com.clibeats.presentation.component.SongTableHeader
@@ -136,8 +135,22 @@ fun HomeScreen(
         )
     }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
+    var menuFromRecentlyPlayed by remember { mutableStateOf(false) }
     addToPlaylistTrack?.let { track ->
-        SongActionsSheet(track = track, onDismiss = { addToPlaylistTrack = null })
+        SongActionsSheet(
+            track = track,
+            onDismiss = {
+                addToPlaylistTrack = null
+                menuFromRecentlyPlayed = false
+            },
+            extraActionLabel = if (menuFromRecentlyPlayed) "Remove from playback history" else null,
+            onExtraAction =
+                if (menuFromRecentlyPlayed) {
+                    { homeViewModel.removeFromHistory(track.id) }
+                } else {
+                    null
+                },
+        )
     }
 
     // A playlist or album opened from a card (or from Charts Hub) shows over Home; Back returns to the same spot.
@@ -191,16 +204,6 @@ fun HomeScreen(
             )
         }
 
-    var confirmClearRecent by remember { mutableStateOf(false) }
-    if (confirmClearRecent) {
-        CliConfirmDialog(
-            command = "clear --recently-played",
-            message = "Clear the Recently Played list? Favorites and playlists aren't touched.",
-            confirmLabel = "Clear",
-            onConfirm = homeViewModel::clearRecentlyPlayed,
-            onDismiss = { confirmClearRecent = false },
-        )
-    }
     LazyColumn(
         state = homeListState,
         modifier =
@@ -241,11 +244,7 @@ fun HomeScreen(
             )
         if (displayedRecent.isNotEmpty()) {
             item {
-                SectionHeader(
-                    title = "Recently Played",
-                    actionLabel = "[ CLEAR ]",
-                    onAction = { confirmClearRecent = true },
-                )
+                SectionHeader(title = "Recently Played")
             }
             homeTracks(
                 keyPrefix = "recent",
@@ -256,7 +255,10 @@ fun HomeScreen(
                 onPlay = { index -> homeViewModel.playFromList(displayedRecent, index) },
                 onQueue = trackActions::swipeRight,
                 onFavorite = trackActions::swipeLeft,
-                onLongPress = { addToPlaylistTrack = it },
+                onLongPress = {
+                    menuFromRecentlyPlayed = true
+                    addToPlaylistTrack = it
+                },
             )
             item { Spacer(modifier = Modifier.height(12.dp)) }
         }

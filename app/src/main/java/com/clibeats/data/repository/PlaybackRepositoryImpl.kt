@@ -87,9 +87,12 @@ class PlaybackRepositoryImpl
             runCatching { appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager }.getOrNull()
 
         init {
-            if (dailyUsage != null && com.clibeats.BuildConfig.USAGE_URL.isNotEmpty()) {
+            if (dailyUsage != null && dailyUsage.isAvailable) {
                 repositoryScope.launch {
-                    playbackState.map { if (it.isPlaying) it.currentTrack?.id else null }
+                    kotlinx.coroutines.flow.combine(
+                        playbackState.map { if (it.isPlaying) it.currentTrack?.id else null }.distinctUntilChanged(),
+                        dailyUsage.enabledFlow,
+                    ) { trackId, enabled -> if (enabled) trackId else null }
                         .distinctUntilChanged()
                         .collect { if (it != null) dailyUsage.onPlay() }
                 }
@@ -293,6 +296,13 @@ class PlaybackRepositoryImpl
             val upcoming = queue.drop(idx + 1).take(count)
             if (interactive) upcoming.forEach(::prefetchArtwork)
             streamResolver.warmTracks(upcoming, count = count, prebufferCount = if (interactive) 1 else 0)
+        }
+
+        override fun clearPlayedHistoryBackStack() {
+            synchronized(playedHistory) {
+                playedHistory.clear()
+                forward.clear()
+            }
         }
 
         private suspend fun rememberPlayed(current: Track) {

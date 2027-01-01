@@ -111,4 +111,7 @@ interface PlaybackRepository {
 
     /** Drops the radio songs still to come and starts a new radio from the song playing now. */
     fun refreshRadio() = Unit
+
+    /** Clears the in-memory previously-played back-stack (called when playback history is wiped). */
+    fun clearPlayedHistoryBackStack() = Unit
 }

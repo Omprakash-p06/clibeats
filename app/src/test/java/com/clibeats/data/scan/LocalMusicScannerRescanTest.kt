@@ -50,10 +50,121 @@ class LocalMusicScannerRescanTest {
             verify(songs, never()).deleteByIds(any())
         }
 
+    @Test
+    fun `rescan prunes deleted file from succeeded folder even when another folder fails`() =
+        runTest {
+            val context = mock<Context>()
+            val resolver = mock<ContentResolver>()
+            whenever(context.filesDir).thenReturn(temp.root)
+            whenever(context.noBackupFilesDir).thenReturn(temp.root)
+            whenever(context.contentResolver).thenReturn(resolver)
+
+            val downloadsTree = DocumentsContract.buildTreeDocumentUri("test.storage", "primary:Download/CLIBeats")
+            val downloadsChildren =
+                DocumentsContract.buildChildDocumentsUriUsingTree(downloadsTree, "primary:Download/CLIBeats")
+            val downloadsRoot = DocumentsContract.buildDocumentUriUsingTree(downloadsTree, "primary:Download/CLIBeats")
+            val failingTree = DocumentsContract.buildTreeDocumentUri("test.storage", "primary:SDMusic")
+            val failingChildren = DocumentsContract.buildChildDocumentsUriUsingTree(failingTree, "primary:SDMusic")
+
+            val cols =
+                arrayOf(
+                    Document.COLUMN_DOCUMENT_ID,
+                    Document.COLUMN_DISPLAY_NAME,
+                    Document.COLUMN_MIME_TYPE,
+                    Document.COLUMN_LAST_MODIFIED,
+                    Document.COLUMN_SIZE,
+                )
+            val onlyRemaining =
+                MatrixCursor(cols).apply {
+                    addRow(arrayOf("primary:Download/CLIBeats/kept.opus", "kept.opus", "audio/ogg", 1_700_000L, 4096L))
+                }
+            val folderCursor =
+                MatrixCursor(arrayOf(Document.COLUMN_MIME_TYPE)).apply {
+                    addRow(arrayOf(Document.MIME_TYPE_DIR))
+                }
+            whenever(resolver.query(eq(downloadsChildren), any(), eq(null), eq(null), eq(null)))
+                .thenReturn(onlyRemaining)
+            whenever(resolver.query(eq(downloadsRoot), any(), eq(null), eq(null), eq(null))).thenReturn(folderCursor)
+            whenever(resolver.query(eq(failingChildren), any(), eq(null), eq(null), eq(null))).thenReturn(null)
+
+            val keptId = "local:primary:Download/CLIBeats/kept.opus"
+            val deletedId = "local:primary:Download/CLIBeats/deleted.opus"
+            val otherFolderId = "local:primary:SDMusic/keep_me.mp3"
+            val songs = mock<SongDao>()
+            val playlists = mock<PlaylistDao>()
+            whenever(songs.getLocalSongs()).thenReturn(
+                listOf(
+                    SongEntity(keptId, "Kept", "A", "Alb", 1_000, null, null, "local", cachedAt = 1_700_000L),
+                    SongEntity(deletedId, "Deleted", "A", "Alb", 1_000, null, null, "local", cachedAt = 1_700_000L),
+                    SongEntity(otherFolderId, "Other", "A", "Alb", 1_000, null, null, "local", cachedAt = 1_700_000L),
+                ),
+            )
+            whenever(playlists.getLocalFilePlaylistIds()).thenReturn(emptyList())
+
+            val scanner = LocalMusicScanner(context, songs, playlists, LocalLyricsRepository(context))
+            scanner.scan(listOf(downloadsTree, failingTree), force = false)
+
+            // Deleted file in succeeded Downloads/CLIBeats tree MUST be removed; song in failed tree stays intact.
+            verify(songs).deleteByIds(listOf(deletedId))
+        }
+
+    @Test
+    fun `incremental rescan of 100 unchanged songs completes well under 1 second`() =
+        runTest {
+            val context = mock<Context>()
+            val resolver = mock<ContentResolver>()
+            whenever(context.filesDir).thenReturn(temp.root)
+            whenever(context.noBackupFilesDir).thenReturn(temp.root)
+            whenever(context.contentResolver).thenReturn(resolver)
+
+            val tree = DocumentsContract.buildTreeDocumentUri("test.storage", "primary:Download/CLIBeats")
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, "primary:Download/CLIBeats")
+            val cols =
+                arrayOf(
+                    Document.COLUMN_DOCUMENT_ID,
+                    Document.COLUMN_DISPLAY_NAME,
+                    Document.COLUMN_MIME_TYPE,
+                    Document.COLUMN_LAST_MODIFIED,
+                    Document.COLUMN_SIZE,
+                )
+            val cursor = MatrixCursor(cols)
+            val existing =
+                (1..100).map { i ->
+                    val docId = "primary:Download/CLIBeats/song_$i.opus"
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+                    cursor.addRow(arrayOf(docId, "song_$i.opus", "audio/ogg", 1_700_000_000L, 500_000L))
+                    SongEntity(
+                        id = "local:$docId",
+                        title = "Song $i",
+                        artist = "Artist",
+                        album = "Album",
+                        durationMs = 180_000L,
+                        artworkUrl = null,
+                        streamUrl = uri.toString(),
+                        providerId = "local",
+                        cachedAt = 1_700_000_000L,
+                    )
+                }
+            whenever(resolver.query(eq(children), any(), eq(null), eq(null), eq(null))).thenReturn(cursor)
+            val songs = mock<SongDao>()
+            val playlists = mock<PlaylistDao>()
+            whenever(songs.getLocalSongs()).thenReturn(existing)
+            whenever(playlists.getLocalFilePlaylistIds()).thenReturn(emptyList())
+
+            val scanner = LocalMusicScanner(context, songs, playlists, LocalLyricsRepository(context))
+            val startMs = System.currentTimeMillis()
+            val count = scanner.scan(listOf(tree), force = false)
+            val elapsedMs = System.currentTimeMillis() - startMs
+
+            assertThat(count).isEqualTo(100)
+            assertThat(elapsedMs).isLessThan(1_000L)
+        }
+
     private suspend fun scannerWithEmptyFolder(rootExists: Boolean): Triple<LocalMusicScanner, SongDao, Uri> {
         val context = mock<Context>()
         val resolver = mock<ContentResolver>()
         whenever(context.filesDir).thenReturn(temp.root)
+        whenever(context.noBackupFilesDir).thenReturn(temp.root)
         whenever(context.contentResolver).thenReturn(resolver)
         val tree = DocumentsContract.buildTreeDocumentUri("test.storage", "Music")
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, "Music")

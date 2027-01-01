@@ -60,6 +60,24 @@ interface HistoryDao {
     )
     suspend fun pruneToLatest(keepCount: Int)
 
+    @Query("SELECT COUNT(*) FROM history")
+    fun getTotalCountAsFlow(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM history WHERE provider_id != 'local'")
+    fun getOnlineCountAsFlow(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM history WHERE provider_id = 'local'")
+    fun getLocalCountAsFlow(): Flow<Int>
+
+    @Query("DELETE FROM history WHERE provider_id != 'local'")
+    suspend fun deleteOnline()
+
+    @Query("DELETE FROM history WHERE provider_id = 'local'")
+    suspend fun deleteLocal()
+
+    @Query("DELETE FROM history WHERE song_id = :songId")
+    suspend fun deleteBySongId(songId: String)
+
     @Query("DELETE FROM history")
     suspend fun clearAll()
 }

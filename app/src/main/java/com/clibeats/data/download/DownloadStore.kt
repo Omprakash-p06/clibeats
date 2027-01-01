@@ -102,8 +102,7 @@ class DownloadStore
         private val presentIds: Flow<Set<String>> =
             downloadedTrackDao.getAllFlow()
                 .map { list ->
-                    val (present, missing) =
-                        list.partition { it.filePath.startsWith("content://") || available(it.filePath) }
+                    val (present, missing) = list.partition { available(it.filePath) }
                     missing.forEach { runCatching { downloadedTrackDao.deleteById(it.songId) } }
                     present.map { it.songId }.toSet()
                 }.flowOn(Dispatchers.IO)
