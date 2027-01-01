@@ -6,9 +6,10 @@ import org.junit.Test
 class LocalMusicScannerFormatsTest {
     @Test
     fun `major formats are picked up by name even without an audio mime type`() {
-        listOf("a.mp3", "a.m4a", "a.flac", "a.ogg", "a.opus", "a.wav", "a.aac", "A.FLAC").forEach { name ->
+        listOf("a.mp3", "a.m4a", "a.flac", "a.ogg", "a.opus", "a.wav", "a.aac", "a.webm", "A.FLAC").forEach { name ->
             assertThat(LocalMusicScanner.isAudio("application/octet-stream", name)).isTrue()
         }
+        assertThat(LocalMusicScanner.isAudio("video/webm", "Track [0123456789abcdef].webm")).isTrue()
     }
 
     @Test

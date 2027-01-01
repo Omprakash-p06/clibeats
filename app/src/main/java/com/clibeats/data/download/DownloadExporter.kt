@@ -124,19 +124,45 @@ class DownloadExporter
             M4A("m4a", AUDIO_MP4_MIME),
         }
 
-        private fun detectExportKind(file: File): ExportKind? =
-            when {
-                OpusExport.sourceFormat(file) != null -> ExportKind.OPUS
-                isMp4File(file) -> ExportKind.M4A
+        private fun detectExportKind(item: ExportableDownload): ExportKind? {
+            val head = readSourceHead(item) ?: return null
+            return when {
+                OpusExport.sourceFormat(head) != null -> ExportKind.OPUS
+                isMp4Bytes(head) -> ExportKind.M4A
                 else -> null
             }
+        }
 
-        private fun isMp4File(file: File): Boolean =
+        private fun readSourceHead(item: ExportableDownload): ByteArray? =
             runCatching {
-                val head = ByteArray(MP4_HEADER_BYTES)
-                val read = file.inputStream().use { it.read(head) }
-                read >= MP4_MIN_HEADER && String(head, MP4_FTYP_OFFSET, MP4_FTYP_LEN, Charsets.ISO_8859_1) == "ftyp"
-            }.getOrDefault(false)
+                val input =
+                    if (item.contentUri != null) {
+                        context.contentResolver.openInputStream(Uri.parse(item.contentUri))
+                    } else {
+                        item.file.inputStream()
+                    } ?: return null
+                input.use { stream ->
+                    val buf = ByteArray(HEAD_SNIFF_LIMIT)
+                    var offset = 0
+                    while (offset < buf.size) {
+                        val read = stream.read(buf, offset, buf.size - offset)
+                        if (read <= 0) break
+                        offset += read
+                    }
+                    buf.copyOf(offset)
+                }
+            }.getOrNull()
+
+        private fun readSourceBytes(item: ExportableDownload): ByteArray =
+            if (item.contentUri != null) {
+                context.contentResolver.openInputStream(Uri.parse(item.contentUri))?.use { it.readBytes() }
+                    ?: throw IOException("Cannot read ${item.contentUri}")
+            } else {
+                item.file.readBytes()
+            }
+
+        private fun isMp4Bytes(head: ByteArray): Boolean =
+            head.size >= MP4_MIN_HEADER && String(head, MP4_FTYP_OFFSET, MP4_FTYP_LEN, Charsets.ISO_8859_1) == "ftyp"
 
         private suspend fun exportItems(
             songIds: Set<String>?,
@@ -151,7 +177,7 @@ class DownloadExporter
                 items.filterNot { item ->
                     val base = item.exportBaseName().lowercase()
                     "$base.opus" in existingNames || "$base.m4a" in existingNames
-                }.associateWith { detectExportKind(it.file) }
+                }.associateWith { detectExportKind(it) }
             val skipped = items.size - sources.size
             val upgradeCount = sources.values.count { it == null }
             var exported = 0
@@ -170,7 +196,7 @@ class DownloadExporter
                     } else {
                         original
                     }
-                val resolvedKind = item?.let { kind ?: detectExportKind(it.file) }
+                val resolvedKind = item?.let { kind ?: detectExportKind(it) }
                 val ready = item != null && resolvedKind != null
                 if (ready && exportSong(item!!, resolvedKind!!, existingNames, writeTarget)) {
                     exported++
@@ -190,12 +216,12 @@ class DownloadExporter
                 val (remuxed, tagHint) =
                     when (kind) {
                         ExportKind.OPUS -> {
-                            val source = item.file.readBytes()
+                            val source = readSourceBytes(item)
                             val opus = OpusExport.toOgg(source) ?: throw IOException("Could not remux Opus")
                             opus to "export.opus"
                         }
                         ExportKind.M4A -> {
-                            val bytes = readStandardM4aBytes(item.file)
+                            val bytes = readStandardM4aBytes(item)
                             bytes to "export.m4a"
                         }
                     }
@@ -217,17 +243,32 @@ class DownloadExporter
             }
         }
 
-        private fun readStandardM4aBytes(file: File): ByteArray {
-            if (!Mp4FastStartRemuxer.isFragmentedMp4(file)) return file.readBytes()
-            val temp = File.createTempFile("clibeats-m4a-", ".m4a", context.cacheDir)
+        private fun readStandardM4aBytes(item: ExportableDownload): ByteArray {
+            val sourceFile: File
+            var tempInput: File? = null
+            if (item.contentUri != null) {
+                val raw = readSourceBytes(item)
+                val tmp = File.createTempFile("clibeats-src-", ".m4a", context.cacheDir)
+                tmp.writeBytes(raw)
+                tempInput = tmp
+                sourceFile = tmp
+            } else {
+                sourceFile = item.file
+            }
             return try {
-                if (Mp4FastStartRemuxer.remuxToStandardM4a(file, temp) && temp.length() > 0L) {
-                    temp.readBytes()
-                } else {
-                    file.readBytes()
+                if (!Mp4FastStartRemuxer.isFragmentedMp4(sourceFile)) return sourceFile.readBytes()
+                val tempOut = File.createTempFile("clibeats-m4a-", ".m4a", context.cacheDir)
+                try {
+                    if (Mp4FastStartRemuxer.remuxToStandardM4a(sourceFile, tempOut) && tempOut.length() > 0L) {
+                        tempOut.readBytes()
+                    } else {
+                        sourceFile.readBytes()
+                    }
+                } finally {
+                    tempOut.delete()
                 }
             } finally {
-                temp.delete()
+                tempInput?.delete()
             }
         }
 
@@ -491,7 +532,7 @@ class DownloadExporter
             private const val DEFAULT_EXPORT_RELATIVE_PATH = "$DEFAULT_EXPORT_FOLDER_LABEL/"
             private const val AUDIO_OGG_MIME = "audio/ogg"
             private const val AUDIO_MP4_MIME = "audio/mp4"
-            private const val MP4_HEADER_BYTES = 12
+            private const val HEAD_SNIFF_LIMIT = 27 + 255 + 8
             private const val MP4_MIN_HEADER = 8
             private const val MP4_FTYP_OFFSET = 4
             private const val MP4_FTYP_LEN = 4

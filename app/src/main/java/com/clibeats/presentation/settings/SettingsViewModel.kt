@@ -414,6 +414,9 @@ class SettingsViewModel
         /** Removes a folder (the screen releases its permission); its songs disappear on the rescan. */
         fun removeLocalFolder(uri: String) {
             viewModelScope.launch {
+                if (appPreferences.downloadTree.first() == uri) {
+                    appPreferences.setDownloadTree(null)
+                }
                 appPreferences.removeLocalMusicTreeUri(uri)
                 scanAllFolders()
             }

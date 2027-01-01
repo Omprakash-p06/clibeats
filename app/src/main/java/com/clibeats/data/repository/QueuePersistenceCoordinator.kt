@@ -92,13 +92,20 @@ class QueuePersistenceCoordinator
             playerAdapter.playbackState
                 .distinctUntilChanged { old, new ->
                     old.currentTrack?.id == new.currentTrack?.id &&
+                        old.currentIndex == new.currentIndex &&
                         old.isPlaying == new.isPlaying &&
                         old.repeatMode == new.repeatMode &&
                         old.shuffleEnabled == new.shuffleEnabled &&
                         old.positionMs / POSITION_SAVE_STEP_MS == new.positionMs / POSITION_SAVE_STEP_MS
                 }.collect { state ->
                     val current = state.currentTrack ?: return@collect
-                    val index = playerAdapter.queueFlow.value.indexOfFirst { it.id == current.id }
+                    val queue = playerAdapter.queueFlow.value
+                    val index =
+                        if (state.currentIndex in queue.indices && queue[state.currentIndex].id == current.id) {
+                            state.currentIndex
+                        } else {
+                            queue.indexOfFirst { it.id == current.id }
+                        }
                     if (index < 0) return@collect
                     appPreferences.saveQueueMetadata(
                         index = index,

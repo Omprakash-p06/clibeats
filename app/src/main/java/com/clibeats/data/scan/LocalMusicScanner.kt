@@ -723,7 +723,7 @@ class LocalMusicScanner
             private const val COL_SIZE = 4
             private const val DB_CHUNK = 500
             private val AUDIO_EXTENSIONS =
-                setOf("flac", "mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "alac", "weba", "mka")
+                setOf("flac", "mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "alac", "weba", "webm", "mka")
             private val WEBM_EXTENSIONS = setOf("weba", "webm", "mka")
 
             /** ExoPlayer has no AIFF reader: listing these would only add songs that fail to play. */

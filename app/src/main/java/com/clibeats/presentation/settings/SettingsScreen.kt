@@ -167,19 +167,25 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val activeDownloadTree by viewModel.downloadTree.collectAsStateWithLifecycle(null)
     folderToRemove?.let { folder ->
+        val isDownloadFolder = activeDownloadTree == folder
         CliConfirmDialog(
             command = "rm \"${folderLabel(folder)}\"",
             message =
                 "\"${folderLabel(folder)}\" and its songs will be removed from your library. " +
+                    (if (isDownloadFolder) "It will also be cleared as your download destination. " else "") +
                     "The files on your phone are not deleted.",
             confirmLabel = "Remove",
             onConfirm = {
+                val flags =
+                    if (isDownloadFolder) {
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    } else {
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    }
                 runCatching {
-                    context.contentResolver.releasePersistableUriPermission(
-                        Uri.parse(folder),
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
+                    context.contentResolver.releasePersistableUriPermission(Uri.parse(folder), flags)
                 }
                 viewModel.removeLocalFolder(folder)
             },

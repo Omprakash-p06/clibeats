@@ -65,7 +65,13 @@ class RadioAutoplayCoordinator
             if (playerAdapter.playbackState.value.repeatMode != RepeatMode.OFF) return
             if (!networkMonitor.isOnline.value) networkMonitor.isOnline.first { it }
             val queue = playerAdapter.queueFlow.value
-            val currentIndex = queue.indexOfFirst { it.id == current.id }
+            val stateIdx = playerAdapter.playbackState.value.currentIndex
+            val currentIndex =
+                if (stateIdx in queue.indices && queue[stateIdx].id == current.id) {
+                    stateIdx
+                } else {
+                    queue.indexOfFirst { it.id == current.id }
+                }
             if (currentIndex < 0 || currentIndex < queue.lastIndex - 1) return
             radioMutex.withLock { addRadioBatch(current, playerAdapter) }
         }

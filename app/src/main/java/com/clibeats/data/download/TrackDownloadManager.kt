@@ -112,6 +112,11 @@ class TrackDownloadManager
             covers?.let { kept -> scope.launch { runCatching { kept.keep(track) } } }
         }
 
+        private fun prefetchOfflineAssets(track: Track) {
+            onlineLyrics?.let { lyrics -> scope.launch { lyrics.get().prefetch(track) } }
+            keepCover(track)
+        }
+
         /** Drops kept covers that no downloaded song uses now. */
         private suspend fun pruneCovers() {
             covers?.let { kept -> runCatching { kept.keepOnly(store.getDownloadedSongs().first()) } }
@@ -210,17 +215,16 @@ class TrackDownloadManager
                             DownloadStatus.Completed(File(existing))
                         }
                     updateStatus(track.id, status)
-                    onlineLyrics?.let { lyrics -> scope.launch { lyrics.get().prefetch(track) } }
-                    keepCover(track)
+                    prefetchOfflineAssets(track)
                     return true
                 }
 
-                folder?.destination()?.let { tree ->
-                    folder.find(tree, track)?.let { found ->
-                        store.registerDocument(track, found)
-                        updateStatus(track.id, DownloadStatus.Completed(null, found.toString()))
-                        return true
-                    }
+                val existingFolderDoc = folder?.destination()?.let { tree -> folder.find(tree, track) }
+                if (existingFolderDoc != null) {
+                    store.registerDocument(track, existingFolderDoc)
+                    updateStatus(track.id, DownloadStatus.Completed(null, existingFolderDoc.toString()))
+                    prefetchOfflineAssets(track)
+                    return true
                 }
 
                 // Already streamed in full (and in high quality): copy it from the song cache, no download.

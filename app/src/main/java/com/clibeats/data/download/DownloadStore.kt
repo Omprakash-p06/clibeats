@@ -200,12 +200,19 @@ class DownloadStore
             withContext(Dispatchers.IO) {
                 downloadedTrackDao.getAll().mapNotNull { entity ->
                     if (songIds != null && entity.songId !in songIds) return@mapNotNull null
+                    val isContentUri = entity.filePath.startsWith("content://")
+                    if (!available(entity.filePath)) return@mapNotNull null
                     val file = File(entity.filePath)
-                    if (!file.isFile || file.length() <= 0L) return@mapNotNull null
                     val song = songDao.getById(entity.songId)
+                    val fallbackTitle =
+                        if (isContentUri) {
+                            entity.songId
+                        } else {
+                            file.nameWithoutExtension
+                        }
                     ExportableDownload(
                         songId = entity.songId,
-                        title = song?.title?.ifBlank { file.nameWithoutExtension } ?: file.nameWithoutExtension,
+                        title = song?.title?.ifBlank { fallbackTitle } ?: fallbackTitle,
                         artist = song?.artist.orEmpty(),
                         album = song?.album.orEmpty(),
                         durationMs = song?.durationMs ?: 0L,
@@ -213,6 +220,7 @@ class DownloadStore
                         providerId = song?.providerId ?: "youtube_music",
                         file = file,
                         mimeType = entity.mimeType,
+                        contentUri = entity.filePath.takeIf { isContentUri },
                     )
                 }
             }
@@ -260,4 +268,5 @@ data class ExportableDownload(
     val providerId: String = "youtube_music",
     val file: File,
     val mimeType: String,
+    val contentUri: String? = null,
 )

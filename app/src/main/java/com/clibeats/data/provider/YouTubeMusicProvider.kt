@@ -428,7 +428,21 @@ class YouTubeMusicProvider
             tracks: List<Track>,
         ): Boolean {
             check(isSignedIn)
-            val edit = com.clibeats.data.provider.dto.PlaylistEdit.create(browseId, tracks)
+            val cver = sessionManager?.currentClientVersion() ?: InnerTubeSessionManager.WEB_REMIX_CLIENT_VERSION
+            val visitor = sessionManager?.currentVisitorData()
+            val dataSyncId = sessionManager?.currentDataSyncId()
+            val base = InnerTubeContext.default(visitor, cver)
+            val context =
+                if (dataSyncId != null) {
+                    base.copy(
+                        user =
+                            (base.user ?: com.clibeats.data.provider.dto.InnerTubeUser())
+                                .copy(onBehalfOfUser = dataSyncId),
+                    )
+                } else {
+                    base
+                }
+            val edit = com.clibeats.data.provider.dto.PlaylistEdit.create(browseId, tracks, context = context)
             val response = api.editPlaylist(edit) as? kotlinx.serialization.json.JsonObject
             return response?.get("status") == kotlinx.serialization.json.JsonPrimitive("STATUS_SUCCEEDED")
         }

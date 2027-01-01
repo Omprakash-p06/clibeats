@@ -22,6 +22,7 @@ data class PlaylistEdit(
         fun create(
             browseId: String,
             tracks: List<Track>,
+            context: InnerTubeContext = InnerTubeContext.default(),
         ): PlaylistEdit {
             val id = browseId.removePrefix("VL")
             require(id.startsWith("PL") && tracks.isNotEmpty())
@@ -32,7 +33,7 @@ data class PlaylistEdit(
                     require(video.isNotBlank())
                     Addition("ACTION_ADD_VIDEO", video)
                 }.distinct()
-            return PlaylistEdit(InnerTubeContext.default(), id, actions)
+            return PlaylistEdit(context, id, actions)
         }
     }
 }

@@ -108,7 +108,7 @@ class HistoryRepositoryImpl
         override suspend fun removeSongFromHistory(songId: String) = historyDao.deleteBySongId(songId)
 
         companion object {
-            const val MAX_HISTORY_ROWS = 3_000
+            const val MAX_HISTORY_ROWS = 20_000
             private const val PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000L
         }
     }

@@ -288,7 +288,13 @@ class PlaybackRepositoryImpl
 
         private suspend fun prefetchAfter(current: Track) {
             val queue = playerAdapter.queueFlow.value
-            val idx = queue.indexOfFirst { it.id == current.id }
+            val stateIdx = playerAdapter.playbackState.value.currentIndex
+            val idx =
+                if (stateIdx in queue.indices && queue[stateIdx].id == current.id) {
+                    stateIdx
+                } else {
+                    queue.indexOfFirst { it.id == current.id }
+                }
             if (idx < 0) return
             val interactive = powerManager?.isInteractive != false
             // With screen off, warm only the next 1 stream URL and skip 1080px artwork downloads.

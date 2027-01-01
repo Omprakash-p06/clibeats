@@ -68,7 +68,7 @@ class QueueController {
             trackSources[track.id] = null
             if (trackList.isNotEmpty()) {
                 val index = (currentIndex + 1).coerceIn(0, trackList.size)
-                if (autoplayIds.remove(track.id)) publishRadioLocked()
+                if (removeFromRadioLocked(track)) publishRadioLocked()
                 trackList.add(index, track)
                 publishQueueLocked()
                 index to false
@@ -123,15 +123,20 @@ class QueueController {
             trackSources[track.id] = QUEUED_SOURCE
             if (removeFromRadioLocked(track)) publishRadioLocked()
             val first = if (trackList.isEmpty()) 0 else (currentIndex + 1).coerceIn(0, trackList.size)
-            val targetEnd =
+            val index =
                 if (beforeRadio) {
-                    (first until trackList.size).firstOrNull { trackList[it].id in autoplayIds }
-                        ?: trackList.size
+                    val targetEnd =
+                        (first until trackList.size).firstOrNull { trackList[it].id in autoplayIds }
+                            ?: trackList.size
+                    val shuffleIn = shuffleEnabled && first in 1..targetEnd
+                    if (shuffleIn) (first..targetEnd).random() else targetEnd
                 } else {
-                    trackList.size
+                    val lastRadio =
+                        (first until trackList.size).lastOrNull { trackList[it].id in autoplayIds }
+                    val regionStart = if (lastRadio != null) lastRadio + 1 else first
+                    val shuffleIn = shuffleEnabled && regionStart in 1 until trackList.size
+                    if (shuffleIn) (regionStart..trackList.size).random() else trackList.size
                 }
-            val shuffleIn = shuffleEnabled && first in 1..targetEnd
-            val index = if (shuffleIn) (first..targetEnd).random() else targetEnd
             trackList.add(index, track)
             publishQueueLocked()
             index
@@ -176,7 +181,7 @@ class QueueController {
     ): Int =
         synchronized(lock) {
             trackSources[track.id] = QUEUED_SOURCE
-            if (autoplayIds.remove(track.id)) publishRadioLocked()
+            if (removeFromRadioLocked(track)) publishRadioLocked()
             val targetIndex =
                 if (trackList.isEmpty()) {
                     0
@@ -277,7 +282,7 @@ class QueueController {
     ): Int =
         synchronized(lock) {
             val at = index.coerceIn(0, trackList.size)
-            if (autoplayIds.remove(track.id)) publishRadioLocked()
+            if (removeFromRadioLocked(track)) publishRadioLocked()
             trackList.add(at, track)
             publishQueueLocked()
             at
