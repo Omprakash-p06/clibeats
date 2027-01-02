@@ -35,6 +35,7 @@ class DownloadFolder
 
         suspend fun refreshLibrary() {
             lock.withLock { indexed = null }
+            runCatching { store.pruneMissing() }
             scanner.get().scan(preferences.localMusicTreeUris.first().map(Uri::parse))
         }
 

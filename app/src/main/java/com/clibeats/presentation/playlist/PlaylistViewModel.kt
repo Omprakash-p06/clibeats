@@ -512,6 +512,7 @@ class PlaylistViewModel
 
         fun openDownloaded() {
             _selectedPlaylistId.value = DOWNLOADED_ID
+            viewModelScope.launch { downloadManager?.pruneMissingDownloads() }
         }
 
         fun removeFromDownloaded(
@@ -526,6 +527,28 @@ class PlaylistViewModel
                     } else {
                         downloadManager?.deleteDownload(track.id, deleteFile = false)
                     }
+                }
+            }
+        }
+
+        fun removeManyFromDownloaded(
+            tracks: List<Track>,
+            deleteFiles: Boolean,
+        ) {
+            if (tracks.isEmpty()) return
+            if (tracks.size == 1) {
+                removeFromDownloaded(tracks.first(), deleteFile = deleteFiles)
+                return
+            }
+            viewModelScope.launch {
+                val msg =
+                    if (deleteFiles) {
+                        "Deleted ${tracks.size} downloads"
+                    } else {
+                        "Removed ${tracks.size} from Downloaded · files kept"
+                    }
+                notices.confirm(msg) {
+                    downloadManager?.deleteDownloads(tracks.map { it.id }, deleteFiles = deleteFiles)
                 }
             }
         }

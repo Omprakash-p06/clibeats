@@ -136,22 +136,8 @@ fun HomeScreen(
         )
     }
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
-    var menuFromRecentlyPlayed by remember { mutableStateOf(false) }
     addToPlaylistTrack?.let { track ->
-        SongActionsSheet(
-            track = track,
-            onDismiss = {
-                addToPlaylistTrack = null
-                menuFromRecentlyPlayed = false
-            },
-            extraActionLabel = if (menuFromRecentlyPlayed) "Remove from playback history" else null,
-            onExtraAction =
-                if (menuFromRecentlyPlayed) {
-                    { homeViewModel.removeFromHistory(track.id) }
-                } else {
-                    null
-                },
-        )
+        SongActionsSheet(track = track, onDismiss = { addToPlaylistTrack = null })
     }
 
     // A playlist or album opened from a card (or from Charts Hub) shows over Home; Back returns to the same spot.
@@ -273,10 +259,7 @@ fun HomeScreen(
                 onPlay = { index -> homeViewModel.playFromList(displayedRecent, index) },
                 onQueue = trackActions::swipeRight,
                 onFavorite = trackActions::swipeLeft,
-                onLongPress = {
-                    menuFromRecentlyPlayed = true
-                    addToPlaylistTrack = it
-                },
+                onLongPress = { addToPlaylistTrack = it },
             )
             item { Spacer(modifier = Modifier.height(12.dp)) }
         }

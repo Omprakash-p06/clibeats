@@ -345,6 +345,22 @@ class TrackDownloadManagerTest {
             manager.deleteDownload("del_id", deleteFile = true)
             verify(downloadedTrackDao).deleteById("del_id")
             assertThat(deletedFile.exists()).isFalse()
+
+            val batchA =
+                File(tempFolder.root, "Music/CLIBeats/batchA.opus").apply { writeBytes(byteArrayOf(1, 2)) }
+            val batchB =
+                File(tempFolder.root, "Music/CLIBeats/batchB.opus").apply { writeBytes(byteArrayOf(3, 4)) }
+            whenever(downloadedTrackDao.getById("b1")).thenReturn(
+                DownloadedTrackEntity("b1", batchA.absolutePath, 2L, 1L, "audio/ogg"),
+            )
+            whenever(downloadedTrackDao.getById("b2")).thenReturn(
+                DownloadedTrackEntity("b2", batchB.absolutePath, 2L, 1L, "audio/ogg"),
+            )
+            manager.deleteDownloads(listOf("b1", "b2"), deleteFiles = true)
+            verify(downloadedTrackDao).deleteById("b1")
+            verify(downloadedTrackDao).deleteById("b2")
+            assertThat(batchA.exists()).isFalse()
+            assertThat(batchB.exists()).isFalse()
         }
 
     private suspend fun awaitTerminalStatus(trackId: String): DownloadStatus? =

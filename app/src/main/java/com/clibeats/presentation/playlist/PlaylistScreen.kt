@@ -97,7 +97,7 @@ fun PlaylistScreen(
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var coverChangePlaylist by remember { mutableStateOf<Playlist?>(null) }
     var pendingClear by remember { mutableStateOf<ClearTarget?>(null) }
-    var downloadToRemove by remember { mutableStateOf<Track?>(null) }
+    var downloadsToRemove by remember { mutableStateOf<List<Track>>(emptyList()) }
     var confirmClearAllDownloads by remember { mutableStateOf(false) }
     val downloadedIds by trackActions.downloadedTrackIds.collectAsStateWithLifecycle()
     val downloads by trackActions.downloads.collectAsStateWithLifecycle()
@@ -256,7 +256,9 @@ fun PlaylistScreen(
                                     "Long-press any song and select 'Download for offline'.",
                             onBackClick = { viewModel.selectPlaylist(null) },
                             onTrackClick = { shown, index -> viewModel.playPlaylist(shown, index, "Downloaded") },
-                            onRemoveClick = { downloadToRemove = it },
+                            onRemoveClick = { downloadsToRemove = listOf(it) },
+                            onRemoveMany = { downloadsToRemove = it },
+                            confirmRemoveInBar = false,
                             pendingIds = pendingIds,
                             removeLabel = "Remove download",
                             onSwipeRight = trackActions::swipeRight,
@@ -411,12 +413,14 @@ fun PlaylistScreen(
             onDismiss = { pendingClear = null },
         )
     }
-    downloadToRemove?.let { track ->
+    if (downloadsToRemove.isNotEmpty()) {
+        val batch = downloadsToRemove
         RemoveDownloadDialog(
-            title = track.title,
-            onRemoveFromAppOnly = { viewModel.removeFromDownloaded(track, deleteFile = false) },
-            onDeleteFile = { viewModel.removeFromDownloaded(track, deleteFile = true) },
-            onDismiss = { downloadToRemove = null },
+            title = batch.first().title,
+            count = batch.size,
+            onRemoveFromAppOnly = { viewModel.removeManyFromDownloaded(batch, deleteFiles = false) },
+            onDeleteFile = { viewModel.removeManyFromDownloaded(batch, deleteFiles = true) },
+            onDismiss = { downloadsToRemove = emptyList() },
         )
     }
     if (confirmClearAllDownloads) {

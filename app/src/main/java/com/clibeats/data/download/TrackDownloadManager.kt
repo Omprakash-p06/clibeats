@@ -429,20 +429,40 @@ class TrackDownloadManager
                 }
             }
 
+        suspend fun pruneMissingDownloads() {
+            runCatching { store.pruneMissing() }
+        }
+
         suspend fun deleteDownload(trackId: String) = deleteDownload(trackId, deleteFile = true)
 
         suspend fun deleteDownload(
             trackId: String,
             deleteFile: Boolean,
+        ) = deleteDownloads(listOf(trackId), deleteFiles = deleteFile)
+
+        suspend fun deleteDownloads(
+            trackIds: List<String>,
+            deleteFiles: Boolean,
         ) {
+            if (trackIds.isEmpty()) return
             withContext(Dispatchers.IO + NonCancellable) {
-                cancelDownload(trackId)
-                store.deleteTrackRecordAndFiles(trackId, deleteFile)
+                val uniqueIds = trackIds.distinct()
+                for (trackId in uniqueIds) {
+                    val track = if (deleteFiles) runCatching { store.trackFor(trackId) }.getOrNull() else null
+                    cancelDownload(trackId)
+                    store.deleteTrackRecordAndFiles(trackId, deleteFiles)
+                    if (deleteFiles && track != null) {
+                        // Also remove any matching copy in Music/CLIBeats (e.g. if DB still pointed to a legacy file).
+                        runCatching { exporter?.findInDefaultMusicFolder(track) }
+                            .getOrNull()
+                            ?.let { store.deleteStoredTarget(it.pathOrUri) }
+                    }
+                    trackTitles.remove(trackId)
+                }
                 pruneCovers()
-                trackTitles.remove(trackId)
-                _downloads.update { it - trackId }
-                if (_activeDownload.value?.trackId == trackId) _activeDownload.value = null
-                if (deleteFile) runCatching { folder?.refreshLibrary() }
+                _downloads.update { it - uniqueIds.toSet() }
+                if (_activeDownload.value?.trackId in uniqueIds) _activeDownload.value = null
+                if (deleteFiles) runCatching { folder?.refreshLibrary() }
             }
         }
 
@@ -454,7 +474,20 @@ class TrackDownloadManager
                 activeJobs.keys.toList().forEach(::cancelDownload)
                 pending.clear()
                 publishPending()
+                val tracksBeforeClear =
+                    if (deleteFiles) {
+                        runCatching { store.getDownloadedSongs().first() }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
                 store.deleteAllRecordsAndFiles(deleteFiles)
+                if (deleteFiles) {
+                    tracksBeforeClear.forEach { track ->
+                        runCatching { exporter?.findInDefaultMusicFolder(track) }
+                            .getOrNull()
+                            ?.let { store.deleteStoredTarget(it.pathOrUri) }
+                    }
+                }
                 pruneCovers()
                 trackTitles.clear()
                 _downloads.value = emptyMap()

@@ -46,12 +46,24 @@ fun RemoveDownloadDialog(
 ) {
     val accent = LocalAccentColor.current
     val errorColor = MaterialTheme.colorScheme.error
-    val command = if (isAll) "> rm -r downloads ($count)" else "> rm download"
+    val isBatch = isAll || count > 1
+    val command =
+        when {
+            isAll -> "> rm -r downloads ($count)"
+            count > 1 -> "> rm $count downloads"
+            else -> "> rm download"
+        }
     val heading =
-        if (isAll) {
-            "Remove all $count downloaded songs?"
-        } else {
-            title
+        when {
+            isAll -> "Remove all $count downloaded songs?"
+            count > 1 -> "Remove $count selected downloaded songs?"
+            else -> title
+        }
+    val deleteButtonLabel =
+        when {
+            isAll -> "[ DELETE ALL FILES FROM PHONE ]"
+            count > 1 -> "[ DELETE $count FILES FROM PHONE ]"
+            else -> "[ DELETE FILE FROM PHONE ]"
         }
 
     Dialog(
@@ -96,8 +108,13 @@ fun RemoveDownloadDialog(
                 },
             )
             RemoveChoiceCard(
-                label = if (isAll) "[ DELETE ALL FILES FROM PHONE ]" else "[ DELETE FILE FROM PHONE ]",
-                hint = "Removes from Downloaded and deletes from Music/CLIBeats",
+                label = deleteButtonLabel,
+                hint =
+                    if (isBatch) {
+                        "Removes from Downloaded and deletes the files from Music/CLIBeats"
+                    } else {
+                        "Removes from Downloaded and deletes from Music/CLIBeats"
+                    },
                 borderColor = errorColor.copy(alpha = 0.8f),
                 labelColor = errorColor,
                 onClick = {

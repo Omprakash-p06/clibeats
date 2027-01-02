@@ -112,6 +112,18 @@ class DownloadStore
                 }
             }
 
+        /** Removes DB entries whose underlying file/URI no longer exists (e.g. deleted from Music/CLIBeats). */
+        suspend fun pruneMissing() =
+            withContext(Dispatchers.IO) {
+                downloadedTrackDao.getAll().forEach { entity ->
+                    if (!available(entity.filePath)) {
+                        runCatching { downloadedTrackDao.deleteById(entity.songId) }
+                    }
+                }
+            }
+
+        suspend fun trackFor(songId: String): Track? = songDao.getById(songId)?.toDomain()
+
         suspend fun isTrackDownloaded(songId: String): Boolean =
             withContext(Dispatchers.IO) {
                 val record = downloadedTrackDao.getById(songId) ?: return@withContext false
@@ -289,7 +301,7 @@ class DownloadStore
             }
         }
 
-        private fun deleteStoredTarget(pathOrUri: String?) {
+        internal fun deleteStoredTarget(pathOrUri: String?) {
             if (pathOrUri.isNullOrBlank()) return
             if (pathOrUri.startsWith("content://")) {
                 val uri = Uri.parse(pathOrUri)

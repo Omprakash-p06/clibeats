@@ -467,6 +467,7 @@ class SettingsViewModel
 
         private suspend fun scanAllFolders(force: Boolean = false) {
             val folders = appPreferences.localMusicTreeUris.first().map(Uri::parse)
+            runCatching { downloadManager?.pruneMissingDownloads() }
             runCatching { localMusicScanner?.scan(folders, force = force) }
             // Songs already in the queue still hold their old details; show the rescanned ones.
             runCatching { playbackRepository?.refreshLocalTracks() }
