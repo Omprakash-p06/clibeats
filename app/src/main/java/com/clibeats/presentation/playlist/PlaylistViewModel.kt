@@ -157,6 +157,30 @@ class PlaylistViewModel
             viewModelScope.launch { notices.addSongs(playlistRepository, tracks, newName = name) }
         }
 
+        fun removeTrackFromYouTubePlaylist(
+            browseId: String,
+            track: Track,
+        ) {
+            val provider = youTubeMusicProvider ?: return
+            if (youTubeAuthStore?.isSignedIn != true) return
+            viewModelScope.launch {
+                val ok = runCatching { provider.removeFromPlaylist(browseId, track) }.getOrDefault(false)
+                if (ok) {
+                    val current = _openedYouTube.value
+                    if (current != null && current.item.browseId == browseId) {
+                        val updated = current.tracks.orEmpty().toMutableList()
+                        val idx = updated.indexOfFirst { it.id == track.id }
+                        if (idx >= 0) updated.removeAt(idx)
+                        _openedYouTube.value = current.copy(tracks = updated)
+                    }
+                    runCatching { homeFeedRepository?.invalidateCollections(listOf(browseId)) }
+                    notices.show("Removed \"${track.title}\" from YouTube playlist")
+                } else {
+                    notices.error("Couldn't remove from YouTube Music playlist. Check playlist permissions.")
+                }
+            }
+        }
+
         private val favorites: Flow<List<Track>> =
             libraryRepository?.getLikedSongs() ?: flowOf(emptyList())
 
@@ -488,17 +512,57 @@ class PlaylistViewModel
 
         fun openDownloaded() {
             _selectedPlaylistId.value = DOWNLOADED_ID
+            viewModelScope.launch { downloadManager?.pruneMissingDownloads() }
         }
 
-        fun removeFromDownloaded(track: Track) {
+        fun removeFromDownloaded(
+            track: Track,
+            deleteFile: Boolean = true,
+        ) {
             viewModelScope.launch {
-                notices.confirm("Removed download") { downloadManager?.deleteDownload(track.id) }
+                val msg = if (deleteFile) "Deleted download" else "Removed from Downloaded · file kept"
+                notices.confirm(msg) {
+                    if (deleteFile) {
+                        downloadManager?.deleteDownload(track.id)
+                    } else {
+                        downloadManager?.deleteDownload(track.id, deleteFile = false)
+                    }
+                }
             }
         }
 
-        fun clearAllDownloaded() {
+        fun removeManyFromDownloaded(
+            tracks: List<Track>,
+            deleteFiles: Boolean,
+        ) {
+            if (tracks.isEmpty()) return
+            if (tracks.size == 1) {
+                removeFromDownloaded(tracks.first(), deleteFile = deleteFiles)
+                return
+            }
             viewModelScope.launch {
-                notices.confirm("Downloads cleared") { downloadManager?.deleteAllDownloads() }
+                val msg =
+                    if (deleteFiles) {
+                        "Deleted ${tracks.size} downloads"
+                    } else {
+                        "Removed ${tracks.size} from Downloaded · files kept"
+                    }
+                notices.confirm(msg) {
+                    downloadManager?.deleteDownloads(tracks.map { it.id }, deleteFiles = deleteFiles)
+                }
+            }
+        }
+
+        fun clearAllDownloaded(deleteFiles: Boolean = true) {
+            viewModelScope.launch {
+                val msg = if (deleteFiles) "Deleted all downloads" else "Cleared Downloaded list · files kept"
+                notices.confirm(msg) {
+                    if (deleteFiles) {
+                        downloadManager?.deleteAllDownloads()
+                    } else {
+                        downloadManager?.deleteAllDownloads(deleteFiles = false)
+                    }
+                }
             }
         }
 

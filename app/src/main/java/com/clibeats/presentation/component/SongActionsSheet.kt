@@ -74,12 +74,14 @@ import com.clibeats.presentation.theme.LocalAccentColor
  * Rendered as an instant bottom-anchored dialog with `decorFitsSystemWindows = true` so it opens on the
  * first frame and is never obscured by the Android gesture navigation bar.
  */
-@Suppress("FunctionNaming", "LongMethod")
+@Suppress("FunctionNaming", "LongMethod", "LongParameterList")
 @Composable
 fun SongActionsSheet(
     track: Track,
     onDismiss: () -> Unit,
     onPicked: (Track) -> Unit = {},
+    extraActionLabel: String? = null,
+    onExtraAction: (() -> Unit)? = null,
     actions: TrackActionsViewModel = hiltViewModel(),
 ) {
     var pickPlaylist by remember { mutableStateOf(false) }
@@ -169,6 +171,8 @@ fun SongActionsSheet(
                                 ),
                             )
                         },
+                        extraActionLabel = extraActionLabel,
+                        onExtraAction = onExtraAction,
                     )
                 }
             }
@@ -188,6 +192,8 @@ private fun SongActionsMainContent(
     onPickArtist: () -> Unit,
     onOpenArtist: (String) -> Unit,
     onOpenAlbum: () -> Unit,
+    extraActionLabel: String? = null,
+    onExtraAction: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     Row(
@@ -257,6 +263,13 @@ private fun SongActionsMainContent(
             onDismiss = onDismiss,
         )
     }
+    if (extraActionLabel != null && onExtraAction != null) {
+        HorizontalDivider(thickness = 1.dp, color = CliBeatsDivider)
+        SheetAction(Icons.Outlined.Delete, extraActionLabel) {
+            onExtraAction()
+            onDismiss()
+        }
+    }
 }
 
 @Suppress("FunctionNaming")
@@ -298,7 +311,7 @@ private fun ArtistPickerContent(
     }
 }
 
-@Suppress("FunctionNaming")
+@Suppress("FunctionNaming", "LongMethod")
 @Composable
 private fun DownloadActionRow(
     track: Track,
@@ -310,6 +323,24 @@ private fun DownloadActionRow(
     val downloads by actions.downloads.collectAsStateWithLifecycle()
     val downloadStatus = downloads[track.id]
     val isDownloaded = track.id in downloadedIds
+    var showRemoveChoice by remember(track.id) { mutableStateOf(false) }
+
+    if (showRemoveChoice) {
+        RemoveDownloadDialog(
+            title = track.title,
+            onRemoveFromAppOnly = {
+                actions.removeDownload(track, deleteFile = false)
+                onPicked(track)
+                onDismiss()
+            },
+            onDeleteFile = {
+                actions.removeDownload(track, deleteFile = true)
+                onPicked(track)
+                onDismiss()
+            },
+            onDismiss = { showRemoveChoice = false },
+        )
+    }
     when {
         downloadStatus is DownloadStatus.Queued ->
             SheetAction(Icons.Outlined.FileDownload, "Queued for download (tap to cancel)") {
@@ -340,9 +371,7 @@ private fun DownloadActionRow(
         }
         isDownloaded -> {
             SheetAction(Icons.Outlined.Delete, "Remove download") {
-                actions.removeDownload(track)
-                onPicked(track)
-                onDismiss()
+                showRemoveChoice = true
             }
         }
         else -> {

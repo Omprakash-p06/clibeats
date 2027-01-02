@@ -12,26 +12,25 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
-import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
 // Indentation: detekt 1.23.6 misparses ktlint_official @Inject constructor() style (false positive).
-@Suppress("Indentation")
+@Suppress("Indentation", "TooManyFunctions")
 @Singleton
 class HistoryRepositoryImpl
     @Inject
     constructor(
         private val historyDao: HistoryDao,
     ) : HistoryRepository {
-        private val lastPrunedAtMs = AtomicLong(0L)
-
         override fun getPlayCounts(): Flow<Map<String, Int>> =
-            historyDao.getAllAsFlow().map { plays -> plays.groupingBy { it.songId }.eachCount() }
+            historyDao.getSongPlaySummariesAsFlow().map { rows ->
+                rows.associate { it.songId to it.plays }
+            }
 
         override fun getLastPlayed(): Flow<Map<String, Long>> =
-            historyDao.getAllAsFlow().map { plays ->
-                plays.groupBy { it.songId }.mapValues { (_, list) -> list.maxOf { it.playedAt } }
+            historyDao.getSongPlaySummariesAsFlow().map { rows ->
+                rows.associate { it.songId to it.lastPlayed }
             }
 
         override fun getRecentHistoryAsFlow(limit: Int): Flow<List<HistoryEntity>> = historyDao.getRecentAsFlow(limit)
@@ -77,28 +76,30 @@ class HistoryRepositoryImpl
             songId: String,
             providerId: String,
         ) {
-            val now = System.currentTimeMillis()
             historyDao.insert(
                 HistoryEntity(
                     songId = songId,
-                    playedAt = now,
+                    playedAt = System.currentTimeMillis(),
                     providerId = providerId,
                 ),
             )
-            val prev = lastPrunedAtMs.get()
-            if (now - prev >= PRUNE_INTERVAL_MS && lastPrunedAtMs.compareAndSet(prev, now)) {
-                historyDao.pruneToLatest(MAX_HISTORY_ROWS)
-            }
         }
+
+        override fun getHistoryCountAsFlow(): Flow<Int> = historyDao.getTotalCountAsFlow()
+
+        override fun getOnlineHistoryCountAsFlow(): Flow<Int> = historyDao.getOnlineCountAsFlow()
+
+        override fun getLocalHistoryCountAsFlow(): Flow<Int> = historyDao.getLocalCountAsFlow()
 
         override suspend fun clearHistoryBefore(epochMs: Long) = historyDao.clearBefore(epochMs)
 
         override suspend fun clearAllHistory() = historyDao.clearAll()
 
-        companion object {
-            const val MAX_HISTORY_ROWS = 3_000
-            private const val PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000L
-        }
+        override suspend fun clearOnlineHistory() = historyDao.deleteOnline()
+
+        override suspend fun clearLocalHistory() = historyDao.deleteLocal()
+
+        override suspend fun removeSongFromHistory(songId: String) = historyDao.deleteBySongId(songId)
     }
 
 private fun SongEntity.toDomainTrack(): Track =

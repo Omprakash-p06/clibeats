@@ -34,6 +34,7 @@ import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import java.io.File
 
+@Suppress("LargeClass")
 class TrackDownloadManagerTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -315,6 +316,51 @@ class TrackDownloadManagerTest {
                 withTimeout(5_000L) { manager.pendingTracks.first { it.isEmpty() } }
             }
             assertThat(maxRunning.get()).isAtMost(TrackDownloadManager.PARALLEL_DOWNLOADS)
+        }
+
+    @Test
+    fun `deleteDownload respects deleteFile flag to either keep or remove the audio file`() =
+        runTest {
+            val keptFile =
+                File(tempFolder.root, "Music/CLIBeats/keep.opus").apply {
+                    parentFile?.mkdirs()
+                    writeBytes(byteArrayOf(1, 2, 3, 4))
+                }
+            val deletedFile =
+                File(tempFolder.root, "Music/CLIBeats/delete.opus").apply {
+                    parentFile?.mkdirs()
+                    writeBytes(byteArrayOf(5, 6, 7, 8))
+                }
+            whenever(downloadedTrackDao.getById("keep_id")).thenReturn(
+                DownloadedTrackEntity("keep_id", keptFile.absolutePath, 4L, 1L, "audio/ogg"),
+            )
+            whenever(downloadedTrackDao.getById("del_id")).thenReturn(
+                DownloadedTrackEntity("del_id", deletedFile.absolutePath, 4L, 1L, "audio/ogg"),
+            )
+
+            manager.deleteDownload("keep_id", deleteFile = false)
+            verify(downloadedTrackDao).deleteById("keep_id")
+            assertThat(keptFile.exists()).isTrue()
+
+            manager.deleteDownload("del_id", deleteFile = true)
+            verify(downloadedTrackDao).deleteById("del_id")
+            assertThat(deletedFile.exists()).isFalse()
+
+            val batchA =
+                File(tempFolder.root, "Music/CLIBeats/batchA.opus").apply { writeBytes(byteArrayOf(1, 2)) }
+            val batchB =
+                File(tempFolder.root, "Music/CLIBeats/batchB.opus").apply { writeBytes(byteArrayOf(3, 4)) }
+            whenever(downloadedTrackDao.getById("b1")).thenReturn(
+                DownloadedTrackEntity("b1", batchA.absolutePath, 2L, 1L, "audio/ogg"),
+            )
+            whenever(downloadedTrackDao.getById("b2")).thenReturn(
+                DownloadedTrackEntity("b2", batchB.absolutePath, 2L, 1L, "audio/ogg"),
+            )
+            manager.deleteDownloads(listOf("b1", "b2"), deleteFiles = true)
+            verify(downloadedTrackDao).deleteById("b1")
+            verify(downloadedTrackDao).deleteById("b2")
+            assertThat(batchA.exists()).isFalse()
+            assertThat(batchB.exists()).isFalse()
         }
 
     private suspend fun awaitTerminalStatus(trackId: String): DownloadStatus? =

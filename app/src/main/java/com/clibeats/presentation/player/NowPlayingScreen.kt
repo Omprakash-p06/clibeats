@@ -103,11 +103,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.clibeats.domain.model.AudioOutput
 import com.clibeats.domain.model.PlaybackState
 import com.clibeats.domain.model.RepeatMode
-import com.clibeats.domain.model.Track
 import com.clibeats.presentation.component.AddToPlaylistDialog
 import com.clibeats.presentation.component.HintedControl
 import com.clibeats.presentation.component.shareTrack
@@ -127,7 +125,6 @@ import com.clibeats.presentation.theme.nowPlayingArtistStyle
 import com.clibeats.presentation.theme.nowPlayingTitleStyle
 import com.clibeats.presentation.theme.rememberFontFamily
 import com.clibeats.presentation.theme.withFont
-import com.clibeats.util.ARTWORK_FULL_PX
 import com.clibeats.util.ARTWORK_THUMB_PX
 import com.clibeats.util.artworkUrlFor
 import kotlinx.coroutines.Job
@@ -882,40 +879,6 @@ fun NowPlayingScreen(
     }
 }
 
-/** One cover in the queue pager: cached thumbnail underneath, high-res image crossfading in above it. */
-@Suppress("FunctionNaming")
-@Composable
-private fun ArtworkPage(track: Track) {
-    var fallback by remember(track.artworkUrl) { mutableStateOf(false) }
-    val context = LocalContext.current
-    val artSize = if (fallback) FALLBACK_ART_PX else ARTWORK_FULL_PX
-    val artUrl = artworkUrlFor(track.artworkUrl, artSize)
-    val thumbUrl = artworkUrlFor(track.artworkUrl, ARTWORK_THUMB_PX)
-    val hiResRequest =
-        remember(artUrl) {
-            ImageRequest.Builder(context).data(artUrl).crossfade(ART_CROSSFADE_MS).build()
-        }
-    Box(Modifier.fillMaxSize()) {
-        if (thumbUrl != null) {
-            AsyncImage(
-                model = thumbUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        if (artUrl != null && artUrl != thumbUrl) {
-            AsyncImage(
-                model = hiResRequest,
-                onError = { if (!fallback) fallback = true },
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
-}
-
 /**
  * Now Playing while lyrics are open: a small cover, title, artist and quality in one row, with a handle above
  * it. Swipe up (or tap it) to bring the big cover back; swipe down to close the player.
@@ -1291,8 +1254,6 @@ private const val COMPACT_ART_DP = 52
 private const val NO_LYRICS_ALPHA = 0.45f
 private const val DISMISS_VELOCITY_PX_S = 1_500f
 private const val SNAP_BACK_MS = 200
-private const val ART_CROSSFADE_MS = 450
-private const val FALLBACK_ART_PX = 480
 
 private val SLEEP_OPTIONS =
     listOf("Off" to 0, "15 min" to 15, "30 min" to 30, "45 min" to 45, "60 min" to 60, "End of track" to null)

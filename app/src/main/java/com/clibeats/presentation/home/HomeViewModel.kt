@@ -196,6 +196,14 @@ class HomeViewModel
             }
         }
 
+        fun removeFromHistory(trackId: String) {
+            viewModelScope.launch {
+                notices.confirm("Removed from playback history") {
+                    historyRepository?.removeSongFromHistory(trackId)
+                }
+            }
+        }
+
         fun refreshTrending() {
             val id = shownProviderId ?: return
             when {

@@ -4,6 +4,7 @@
     "FunctionNaming",
     "ktlint:standard:function-naming",
     "MagicNumber",
+    "LongMethod",
 )
 
 package com.clibeats.presentation.recap
@@ -14,8 +15,10 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
@@ -139,12 +143,39 @@ internal fun RecapRoute(viewModel: RecapViewModel = hiltViewModel()) {
             val state by viewModel.recap.collectAsStateWithLifecycle(null)
             val data = state
             when {
-                data == null -> Text(stringResource(R.string.recap_loading), color = RecapColors.Lime)
-                data.plays < 0 -> TuiButton(stringResource(R.string.recap_failed)) { open = false }
-                data.songs.isEmpty() -> TuiButton(stringResource(R.string.recap_empty, data.year)) { open = false }
+                data == null ->
+                    RecapFallbackSurface(systemBars) {
+                        Text(stringResource(R.string.recap_loading), color = RecapColors.Lime)
+                    }
+                data.plays < 0 ->
+                    RecapFallbackSurface(systemBars) {
+                        TuiButton(stringResource(R.string.recap_failed)) { open = false }
+                    }
+                data.songs.isEmpty() ->
+                    RecapFallbackSurface(systemBars) {
+                        TuiButton(stringResource(R.string.recap_empty, data.year)) { open = false }
+                    }
                 else -> RecapScreen(data, systemBars) { open = false }
             }
         }
+    }
+}
+
+@Composable
+private fun RecapFallbackSurface(
+    systemBars: PaddingValues,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(RecapColors.Ink)
+                .padding(systemBars)
+                .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }
 

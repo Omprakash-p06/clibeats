@@ -51,7 +51,6 @@ import com.clibeats.presentation.recap.RecapColors.Ink
 import com.clibeats.presentation.recap.RecapColors.Lime
 import com.clibeats.presentation.recap.RecapColors.Muted
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -81,11 +80,17 @@ internal fun RecapScreen(
         }
     }
 
-    suspend fun saveCurrent(page: Int): Boolean {
-        val bitmap = capture.toImageBitmap().asAndroidBitmap()
-        val name = "clibeats-recap-${recap.year}-${page + 1}"
-        return withContext(Dispatchers.IO) { saveRecapImage(context, bitmap, name) }
-    }
+    @Suppress("TooGenericExceptionCaught")
+    suspend fun saveCurrent(page: Int): Boolean =
+        try {
+            val bitmap = capture.toImageBitmap().asAndroidBitmap()
+            val name = "clibeats-recap-${recap.year}-${page + 1}"
+            withContext(Dispatchers.IO) { saveRecapImage(context, bitmap, name) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
 
     fun toast(message: Int) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 
@@ -116,7 +121,7 @@ internal fun RecapScreen(
                 }.background(Ink),
         ) {
             RecapBackdrop({ state.currentPage + state.currentPageOffsetFraction }, Modifier.fillMaxSize())
-            HorizontalPager(state, Modifier.fillMaxSize()) { page ->
+            HorizontalPager(state, Modifier.fillMaxSize(), userScrollEnabled = !saving) { page ->
                 val motion =
                     remember(page) {
                         RecapMotion(
@@ -138,19 +143,26 @@ internal fun RecapScreen(
             ChromeButton(R.string.recap_save_card, Modifier.weight(1f), !saving) {
                 scope.launch {
                     saving = true
-                    toast(if (saveCurrent(state.currentPage)) R.string.recap_saved_one else R.string.recap_save_failed)
-                    saving = false
+                    try {
+                        val ok = saveCurrent(state.currentPage)
+                        toast(if (ok) R.string.recap_saved_one else R.string.recap_save_failed)
+                    } finally {
+                        saving = false
+                    }
                 }
             }
             ChromeButton(R.string.recap_save_all, Modifier.weight(1f), !saving) {
                 scope.launch {
                     saving = true
-                    val ok = saveAll(state, ::saveCurrent)
-                    toast(if (ok) R.string.recap_saved_all else R.string.recap_save_failed)
-                    saving = false
+                    try {
+                        val ok = saveAll(state, ::saveCurrent)
+                        toast(if (ok) R.string.recap_saved_all else R.string.recap_save_failed)
+                    } finally {
+                        saving = false
+                    }
                 }
             }
-            ChromeButton(R.string.recap_next, Modifier.weight(1f), true, filled = true) {
+            ChromeButton(R.string.recap_next, Modifier.weight(1f), !saving, filled = true) {
                 scope.launch {
                     state.animateScrollToPage(
                         (state.currentPage + 1) % RECAP_PAGES,
@@ -169,15 +181,12 @@ private suspend fun saveAll(
 ): Boolean {
     val start = state.currentPage
     var ok = true
-    try {
-        for (page in 0 until RECAP_PAGES) {
-            state.scrollToPage(page)
-            delay(SETTLE_MS)
-            ok = save(page) && ok
-        }
-    } finally {
-        withContext(NonCancellable) { state.animateScrollToPage(start) }
+    for (page in 0 until RECAP_PAGES) {
+        state.scrollToPage(page)
+        delay(SETTLE_MS)
+        ok = save(page) && ok
     }
+    state.animateScrollToPage(start)
     return ok
 }
 

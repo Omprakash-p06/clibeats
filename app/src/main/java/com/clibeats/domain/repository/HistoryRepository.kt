@@ -44,7 +44,19 @@ interface HistoryRepository {
         providerId: String,
     )
 
+    fun getHistoryCountAsFlow(): Flow<Int> = flowOf(0)
+
+    fun getOnlineHistoryCountAsFlow(): Flow<Int> = flowOf(0)
+
+    fun getLocalHistoryCountAsFlow(): Flow<Int> = flowOf(0)
+
     suspend fun clearHistoryBefore(epochMs: Long)
 
     suspend fun clearAllHistory()
+
+    suspend fun clearOnlineHistory() = Unit
+
+    suspend fun clearLocalHistory() = Unit
+
+    suspend fun removeSongFromHistory(songId: String) = Unit
 }

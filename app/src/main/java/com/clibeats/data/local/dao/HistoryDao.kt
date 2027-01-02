@@ -3,6 +3,7 @@
 
 package com.clibeats.data.local.dao
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -10,6 +11,12 @@ import androidx.room.Query
 import com.clibeats.data.local.entity.HistoryEntity
 import com.clibeats.data.local.entity.SongEntity
 import kotlinx.coroutines.flow.Flow
+
+data class SongPlaySummary(
+    @ColumnInfo(name = "song_id") val songId: String,
+    @ColumnInfo(name = "plays") val plays: Int,
+    @ColumnInfo(name = "last_played") val lastPlayed: Long,
+)
 
 @Suppress("TooManyFunctions")
 @Dao
@@ -44,6 +51,9 @@ interface HistoryDao {
     @Query("SELECT * FROM history ORDER BY played_at DESC")
     fun getAllAsFlow(): Flow<List<HistoryEntity>>
 
+    @Query("SELECT song_id, COUNT(*) AS plays, MAX(played_at) AS last_played FROM history GROUP BY song_id")
+    fun getSongPlaySummariesAsFlow(): Flow<List<SongPlaySummary>>
+
     /** Every play after [sinceEpochMs] (song id + time), for counting Most Played with per-song resets. */
     @Query("SELECT * FROM history WHERE played_at > :sinceEpochMs")
     fun getPlaysSinceAsFlow(sinceEpochMs: Long): Flow<List<HistoryEntity>>
@@ -59,6 +69,24 @@ interface HistoryDao {
             "(SELECT id FROM history ORDER BY played_at DESC LIMIT :keepCount)",
     )
     suspend fun pruneToLatest(keepCount: Int)
+
+    @Query("SELECT COUNT(*) FROM history")
+    fun getTotalCountAsFlow(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM history WHERE provider_id != 'local'")
+    fun getOnlineCountAsFlow(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM history WHERE provider_id = 'local'")
+    fun getLocalCountAsFlow(): Flow<Int>
+
+    @Query("DELETE FROM history WHERE provider_id != 'local'")
+    suspend fun deleteOnline()
+
+    @Query("DELETE FROM history WHERE provider_id = 'local'")
+    suspend fun deleteLocal()
+
+    @Query("DELETE FROM history WHERE song_id = :songId")
+    suspend fun deleteBySongId(songId: String)
 
     @Query("DELETE FROM history")
     suspend fun clearAll()

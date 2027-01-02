@@ -11,6 +11,7 @@
 
 package com.clibeats.data.download
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
@@ -37,6 +38,7 @@ import com.clibeats.util.artworkUrlFor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -54,6 +56,17 @@ data class ExportResult(
     val folderLabel: String,
     val redownloadedCount: Int = 0,
     val skippedCount: Int = 0,
+)
+
+data class SavedMusicFile(
+    val pathOrUri: String,
+    val sizeBytes: Long,
+    val mimeType: String,
+)
+
+internal class PreloadedExportAssets(
+    val lyrics: Lyrics?,
+    val coverBytes: ByteArray?,
 )
 
 /** Copies downloaded songs as Ogg Opus files with embedded tags and lyrics. */
@@ -83,9 +96,9 @@ class DownloadExporter
                     existingNames = existingNames,
                     onProgress = onProgress,
                     redownload = redownload,
-                ) { bytes, targetName ->
+                ) { bytes, targetName, mimeType ->
                     copyFileToTree(bytes, parentDocUri, targetName)
-                    scanExportedDocument(parentDocUri, targetName, AUDIO_OGG_MIME)
+                    scanExportedDocument(parentDocUri, targetName, mimeType)
                 }
             }
 
@@ -106,15 +119,63 @@ class DownloadExporter
                     existingNames = existingNames,
                     onProgress = onProgress,
                     redownload = redownload,
-                ) { bytes, targetName ->
-                    copyFileToDefaultMusicFolder(bytes, targetName)
+                ) { bytes, targetName, mimeType ->
+                    copyFileToDefaultMusicFolder(bytes, targetName, mimeType)
                 }
             }
 
-        private fun ExportableDownload.exportName(): String {
+        private fun ExportableDownload.exportBaseName(): String {
             val (song, performer) = cleanCredits(title, artist)
-            return "${sanitizeBaseName(song, performer)}.opus"
+            return sanitizeBaseName(song, performer)
         }
+
+        private enum class ExportKind(
+            val extension: String,
+            val mimeType: String,
+        ) {
+            OPUS("opus", AUDIO_OGG_MIME),
+            M4A("m4a", AUDIO_MP4_MIME),
+        }
+
+        private fun detectExportKind(item: ExportableDownload): ExportKind? {
+            val head = readSourceHead(item) ?: return null
+            return when {
+                OpusExport.sourceFormat(head) != null -> ExportKind.OPUS
+                isMp4Bytes(head) -> ExportKind.M4A
+                else -> null
+            }
+        }
+
+        private fun readSourceHead(item: ExportableDownload): ByteArray? =
+            runCatching {
+                val input =
+                    if (item.contentUri != null) {
+                        context.contentResolver.openInputStream(Uri.parse(item.contentUri))
+                    } else {
+                        item.file.inputStream()
+                    } ?: return null
+                input.use { stream ->
+                    val buf = ByteArray(HEAD_SNIFF_LIMIT)
+                    var offset = 0
+                    while (offset < buf.size) {
+                        val read = stream.read(buf, offset, buf.size - offset)
+                        if (read <= 0) break
+                        offset += read
+                    }
+                    buf.copyOf(offset)
+                }
+            }.getOrNull()
+
+        private fun readSourceBytes(item: ExportableDownload): ByteArray =
+            if (item.contentUri != null) {
+                context.contentResolver.openInputStream(Uri.parse(item.contentUri))?.use { it.readBytes() }
+                    ?: throw IOException("Cannot read ${item.contentUri}")
+            } else {
+                item.file.readBytes()
+            }
+
+        private fun isMp4Bytes(head: ByteArray): Boolean =
+            head.size >= MP4_MIN_HEADER && String(head, MP4_FTYP_OFFSET, MP4_FTYP_LEN, Charsets.ISO_8859_1) == "ftyp"
 
         private suspend fun exportItems(
             songIds: Set<String>?,
@@ -122,32 +183,37 @@ class DownloadExporter
             existingNames: MutableSet<String>,
             onProgress: (String?) -> Unit,
             redownload: suspend (ExportableDownload) -> ExportableDownload?,
-            writeTarget: (ByteArray, String) -> Unit,
+            writeTarget: (ByteArray, String, String) -> Unit,
         ): ExportResult {
             val items = store.exportableDownloads(songIds).filter { it.providerId != "local" }
             val sources =
-                items.filterNot { it.exportName().lowercase() in existingNames }
-                    .associateWith { OpusExport.sourceFormat(it.file) }
+                items.filterNot { item ->
+                    val base = item.exportBaseName().lowercase()
+                    "$base.opus" in existingNames || "$base.m4a" in existingNames
+                }.associateWith { detectExportKind(it) }
             val skipped = items.size - sources.size
             val upgradeCount = sources.values.count { it == null }
             var exported = 0
             var redownloaded = 0
             var attempted = 0
-            for ((original, format) in sources) {
+            for ((original, kind) in sources) {
                 coroutineContext.ensureActive()
                 val item =
-                    if (format == null) {
+                    if (kind == null) {
                         attempted++
-                        onProgress("Re-downloading $attempted of $upgradeCount in Opus…")
+                        onProgress("Re-downloading $attempted of $upgradeCount…")
                         val replacement = redownload(original)
                         onProgress(null)
-                        if (replacement == null) continue
-                        redownloaded++
+                        if (replacement != null) redownloaded++
                         replacement
                     } else {
                         original
                     }
-                if (exportSong(item, existingNames, writeTarget)) exported++
+                val resolvedKind = item?.let { kind ?: detectExportKind(it) }
+                val ready = item != null && resolvedKind != null
+                if (ready && exportSong(item!!, resolvedKind!!, existingNames, writeTarget)) {
+                    exported++
+                }
             }
             return ExportResult(exported, sources.size - exported, folderLabel, redownloaded, skipped)
         }
@@ -155,20 +221,31 @@ class DownloadExporter
         @Suppress("ThrowsCount")
         private suspend fun exportSong(
             item: ExportableDownload,
+            kind: ExportKind,
             existingNames: MutableSet<String>,
-            writeTarget: (ByteArray, String) -> Unit,
+            writeTarget: (ByteArray, String, String) -> Unit,
         ): Boolean {
             return try {
-                val source = item.file.readBytes()
-                val opus = OpusExport.toOgg(source) ?: throw IOException("Could not remux Opus")
-                val metadata = buildExportMetadata(item.toTrack(), source)
+                val (remuxed, tagHint) =
+                    when (kind) {
+                        ExportKind.OPUS -> {
+                            val source = readSourceBytes(item)
+                            val opus = OpusExport.toOgg(source) ?: throw IOException("Could not remux Opus")
+                            opus to "export.opus"
+                        }
+                        ExportKind.M4A -> {
+                            val bytes = readStandardM4aBytes(item)
+                            bytes to "export.m4a"
+                        }
+                    }
+                val metadata = buildExportMetadata(item.toTrack(), remuxed)
                 val tagged =
-                    AudioTagWriter.writeBytes(opus, "export.opus", metadata)
-                        ?: throw IOException("Could not write OpusTags")
+                    AudioTagWriter.writeBytes(remuxed, tagHint, metadata)
+                        ?: throw IOException("Could not write tags for $tagHint")
                 coroutineContext.ensureActive()
                 val baseName = sanitizeBaseName(metadata.title, metadata.artist)
-                val targetName = uniqueFileName(baseName, existingNames)
-                writeTarget(tagged, targetName)
+                val targetName = uniqueFileName(baseName, existingNames, kind.extension)
+                writeTarget(tagged, targetName, kind.mimeType)
                 existingNames.add(targetName.lowercase())
                 true
             } catch (e: CancellationException) {
@@ -179,17 +256,204 @@ class DownloadExporter
             }
         }
 
+        private fun readStandardM4aBytes(item: ExportableDownload): ByteArray {
+            val sourceFile: File
+            var tempInput: File? = null
+            if (item.contentUri != null) {
+                val raw = readSourceBytes(item)
+                val tmp = File.createTempFile("clibeats-src-", ".m4a", context.cacheDir)
+                tmp.writeBytes(raw)
+                tempInput = tmp
+                sourceFile = tmp
+            } else {
+                sourceFile = item.file
+            }
+            return try {
+                if (!Mp4FastStartRemuxer.isFragmentedMp4(sourceFile)) return sourceFile.readBytes()
+                val tempOut = File.createTempFile("clibeats-m4a-", ".m4a", context.cacheDir)
+                try {
+                    if (Mp4FastStartRemuxer.remuxToStandardM4a(sourceFile, tempOut) && tempOut.length() > 0L) {
+                        tempOut.readBytes()
+                    } else {
+                        sourceFile.readBytes()
+                    }
+                } finally {
+                    tempOut.delete()
+                }
+            } finally {
+                tempInput?.delete()
+            }
+        }
+
+        /**
+         * Prefetches cover bytes and lyrics with a tight timeout so they can run in parallel
+         * with the audio stream download and add zero extra latency when finalizing.
+         */
+        internal suspend fun prefetchAssetsForDownload(track: Track): PreloadedExportAssets =
+            withContext(Dispatchers.IO) {
+                val cachedLyrics = onlineLyrics?.get()?.cached(track)
+                val lyricsDeferred =
+                    async {
+                        cachedLyrics ?: withTimeoutOrNull(INLINE_LYRICS_TIMEOUT_MS) { resolveLyrics(track) }
+                    }
+                val coverDeferred =
+                    async {
+                        withTimeoutOrNull(INLINE_COVER_TIMEOUT_MS) { resolveCoverBytes(track.artworkUrl) }
+                    }
+                PreloadedExportAssets(
+                    lyrics = lyricsDeferred.await(),
+                    coverBytes = coverDeferred.await(),
+                )
+            }
+
+        /**
+         * Remuxes [sourceFile] losslessly to `.opus` or `.m4a` with full metadata, cover art, and lyrics,
+         * and writes it directly into `Internal Storage / Music / CLIBeats`.
+         */
+        internal suspend fun saveToMusicFolder(
+            track: Track,
+            sourceFile: File,
+            preloaded: PreloadedExportAssets? = null,
+        ): SavedMusicFile? =
+            withContext(Dispatchers.IO) {
+                val prepared = prepareTaggedAudio(track, sourceFile, preloaded) ?: return@withContext null
+                val (taggedBytes, format) = prepared
+                val (cleanTitle, cleanArtist) = cleanCredits(track.title, track.artist)
+                val baseName = sanitizeBaseName(cleanTitle, cleanArtist)
+                val existingNames = listDefaultMusicFolderNames()
+                val targetName = uniqueFileName(baseName, existingNames, format.extension)
+                writeToDefaultMusicFolder(taggedBytes, targetName, format.mimeType)
+            }
+
+        /** Looks up an existing `.opus` or `.m4a` file for [track] in `Internal Storage / Music / CLIBeats`. */
+        internal fun findInDefaultMusicFolder(track: Track): SavedMusicFile? {
+            val (cleanTitle, cleanArtist) = cleanCredits(track.title, track.artist)
+            val base = sanitizeBaseName(cleanTitle, cleanArtist).lowercase()
+            val expectedNames = setOf("$base.opus", "$base.m4a")
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                findInMediaStoreMusicFolder(expectedNames)
+            } else {
+                findInLegacyMusicFolder(expectedNames)
+            }
+        }
+
+        private fun findInMediaStoreMusicFolder(expectedNames: Set<String>): SavedMusicFile? {
+            val projection =
+                arrayOf(
+                    MediaStore.Audio.Media._ID,
+                    MediaStore.Audio.Media.DISPLAY_NAME,
+                    MediaStore.Audio.Media.RELATIVE_PATH,
+                    MediaStore.Audio.Media.SIZE,
+                    MediaStore.Audio.Media.MIME_TYPE,
+                )
+            val selection =
+                buildString {
+                    append("${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?")
+                    append(" AND ${MediaStore.Audio.Media.SIZE} > 0")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        append(" AND ${MediaStore.Audio.Media.IS_PENDING} = 0")
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        append(" AND ${MediaStore.Audio.Media.IS_TRASHED} = 0")
+                    }
+                }
+            return runCatching {
+                context.contentResolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    selection,
+                    arrayOf("$DEFAULT_EXPORT_FOLDER_LABEL%"),
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val rel = cursor.getString(MEDIA_COL_REL_PATH).orEmpty().replace('\\', '/').trimEnd('/')
+                        val name = cursor.getString(MEDIA_COL_NAME).orEmpty().lowercase()
+                        if (rel.equals(DEFAULT_EXPORT_FOLDER_LABEL, ignoreCase = true) && name in expectedNames) {
+                            val id = cursor.getLong(MEDIA_COL_ID)
+                            val size = cursor.getLong(MEDIA_COL_SIZE)
+                            val mime = cursor.getString(MEDIA_COL_MIME)?.takeIf { it.isNotBlank() } ?: AUDIO_OGG_MIME
+                            val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                            if (store.available(uri.toString())) {
+                                return@use SavedMusicFile(uri.toString(), size, mime)
+                            }
+                        }
+                    }
+                    null
+                }
+            }.getOrNull()
+        }
+
+        private fun findInLegacyMusicFolder(expectedNames: Set<String>): SavedMusicFile? {
+            @Suppress("DEPRECATION")
+            val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+            val dir = File(musicDir, DEFAULT_EXPORT_SUBDIR)
+            val match =
+                dir.listFiles()?.firstOrNull { file ->
+                    file.isFile && file.length() > 0L && file.name.lowercase() in expectedNames
+                } ?: return null
+            val mime = if (match.extension.equals("m4a", ignoreCase = true)) AUDIO_MP4_MIME else AUDIO_OGG_MIME
+            return SavedMusicFile(match.absolutePath, match.length(), mime)
+        }
+
+        /**
+         * Remuxes [sourceFile] losslessly to Ogg Opus (`.opus`) or standard MP4/AAC (`.m4a`) — never `.webm` —
+         * and embeds cleaned title/artist/album/albumArtist tags, baseline JPEG album art, and best synced/syllable
+         * lyrics. Used both by Export and by Music/CLIBeats downloads.
+         */
+        internal suspend fun prepareTaggedAudio(
+            track: Track,
+            sourceFile: File,
+            preloaded: PreloadedExportAssets? = null,
+        ): Pair<ByteArray, DownloadFormat>? =
+            withContext(Dispatchers.IO) {
+                val item =
+                    ExportableDownload(
+                        songId = track.id,
+                        title = track.title,
+                        artist = track.artist,
+                        album = track.album,
+                        durationMs = track.durationMs,
+                        artworkUrl = track.artworkUrl,
+                        providerId = track.providerId,
+                        file = sourceFile,
+                        mimeType = "",
+                    )
+                val kind = detectExportKind(item) ?: return@withContext null
+                val (remuxed, tagHint) =
+                    when (kind) {
+                        ExportKind.OPUS -> {
+                            val opus = OpusExport.toOgg(sourceFile.readBytes()) ?: return@withContext null
+                            opus to "export.opus"
+                        }
+                        ExportKind.M4A -> readStandardM4aBytes(item) to "export.m4a"
+                    }
+                val metadata = buildExportMetadata(track, remuxed, preloaded)
+                val tagged = AudioTagWriter.writeBytes(remuxed, tagHint, metadata) ?: remuxed
+                tagged to DownloadFormat(kind.extension, kind.mimeType)
+            }
+
         private suspend fun buildExportMetadata(
             track: Track,
             source: ByteArray,
+            preloaded: PreloadedExportAssets? = null,
         ): AudioExportMetadata {
             val (title, artist) = cleanCredits(track.title, track.artist)
             val album = AudioExportMetadata.normalizeAlbum(track.album, title)
             val embedded = TagLyricsReader.read(ByteArraySource(source)).mapNotNull(LrcParser::parse)
-            val cached = onlineLyrics?.get()?.cached(track)
-            val lyrics = pickBest(embedded + listOfNotNull(cached ?: resolveLyrics(track)))
+            val resolvedLyrics =
+                if (preloaded != null) {
+                    preloaded.lyrics ?: onlineLyrics?.get()?.cached(track)
+                } else {
+                    onlineLyrics?.get()?.cached(track) ?: resolveLyrics(track)
+                }
+            val lyrics = pickBest(embedded + listOfNotNull(resolvedLyrics))
             val (plain, timed) = formatExportLyrics(lyrics)
-            val coverBytes = resolveCoverBytes(track.artworkUrl)
+            val coverBytes =
+                if (preloaded != null) {
+                    preloaded.coverBytes ?: track.artworkUrl?.takeIf { it.isNotBlank() }?.let(::readLocalOrCachedCover)
+                } else {
+                    resolveCoverBytes(track.artworkUrl)
+                }
             return AudioExportMetadata(
                 title = title,
                 artist = artist,
@@ -355,13 +619,23 @@ class DownloadExporter
         private fun copyFileToDefaultMusicFolder(
             bytes: ByteArray,
             displayName: String,
+            mimeType: String = AUDIO_OGG_MIME,
         ) {
+            writeToDefaultMusicFolder(bytes, displayName, mimeType)
+        }
+
+        @Suppress("ThrowsCount")
+        private fun writeToDefaultMusicFolder(
+            bytes: ByteArray,
+            displayName: String,
+            mimeType: String = AUDIO_OGG_MIME,
+        ): SavedMusicFile {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = context.contentResolver
                 val values =
                     ContentValues().apply {
                         put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
-                        put(MediaStore.Audio.Media.MIME_TYPE, AUDIO_OGG_MIME)
+                        put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
                         put(MediaStore.Audio.Media.RELATIVE_PATH, DEFAULT_EXPORT_RELATIVE_PATH)
                         put(MediaStore.Audio.Media.IS_MUSIC, 1)
                         put(MediaStore.Audio.Media.IS_PENDING, 1)
@@ -376,6 +650,7 @@ class DownloadExporter
                     if (written != expectedBytes) throw IOException("Exported byte count mismatch for $displayName")
                     val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
                     resolver.update(uri, done, null, null)
+                    return SavedMusicFile(uri.toString(), written, mimeType)
                 } catch (e: Exception) {
                     runCatching { resolver.delete(uri, null, null) }
                     throw e
@@ -393,9 +668,10 @@ class DownloadExporter
                 MediaScannerConnection.scanFile(
                     context,
                     arrayOf(targetFile.absolutePath),
-                    arrayOf(AUDIO_OGG_MIME),
+                    arrayOf(mimeType),
                     null,
                 )
+                return SavedMusicFile(targetFile.absolutePath, targetFile.length(), mimeType)
             }
         }
 
@@ -436,10 +712,22 @@ class DownloadExporter
             const val DEFAULT_EXPORT_SUBDIR = "CLIBeats"
             const val DEFAULT_EXPORT_FOLDER_LABEL = "Music/$DEFAULT_EXPORT_SUBDIR"
             private const val DEFAULT_EXPORT_RELATIVE_PATH = "$DEFAULT_EXPORT_FOLDER_LABEL/"
+            private const val MEDIA_COL_ID = 0
+            private const val MEDIA_COL_NAME = 1
+            private const val MEDIA_COL_REL_PATH = 2
+            private const val MEDIA_COL_SIZE = 3
+            private const val MEDIA_COL_MIME = 4
             private const val AUDIO_OGG_MIME = "audio/ogg"
+            private const val AUDIO_MP4_MIME = "audio/mp4"
+            private const val HEAD_SNIFF_LIMIT = 27 + 255 + 8
+            private const val MP4_MIN_HEADER = 8
+            private const val MP4_FTYP_OFFSET = 4
+            private const val MP4_FTYP_LEN = 4
             private const val MAX_COVER_BYTES = 300_000
             private const val MAX_BASE_NAME = 120
             private const val COVER_FETCH_TIMEOUT_MS = 3_000L
+            private const val INLINE_LYRICS_TIMEOUT_MS = 2_000L
+            private const val INLINE_COVER_TIMEOUT_MS = 2_000L
             private val INVALID_FILENAME_CHARS = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]+")
 
             internal fun sanitizeBaseName(
@@ -466,14 +754,15 @@ class DownloadExporter
             internal fun uniqueFileName(
                 baseName: String,
                 existingNamesLowercase: Set<String>,
+                extension: String = "opus",
             ): String {
                 var candidate = baseName
                 var suffix = 2
-                while ("$candidate.opus".lowercase() in existingNamesLowercase) {
+                while ("$candidate.$extension".lowercase() in existingNamesLowercase) {
                     candidate = "$baseName ($suffix)"
                     suffix++
                 }
-                return "$candidate.opus"
+                return "$candidate.$extension"
             }
 
             internal fun exportMimeType(

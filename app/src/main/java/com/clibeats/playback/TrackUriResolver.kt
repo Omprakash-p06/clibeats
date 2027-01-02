@@ -27,6 +27,7 @@ class TrackUriResolver(
     private val streamResolver: dagger.Lazy<StreamResolver>,
     private val downloadedTrackDao: dagger.Lazy<DownloadedTrackDao>? = null,
     private val pinnedTier: Lazy<com.clibeats.domain.model.StreamTier>? = null,
+    private val isDownloadAvailable: (String) -> Boolean = ::defaultFileAvailable,
 ) : ResolvingDataSource.Resolver {
     private val lastPlaceholderUri = ThreadLocal<Uri?>()
 
@@ -73,13 +74,17 @@ class TrackUriResolver(
         return runBlocking {
             val downloads = downloadedTrackDao.takeUnless { recovery }
             downloads?.get()?.getById(trackId)?.let { entity ->
-                if (entity.filePath.startsWith("content://")) {
-                    return@runBlocking Uri.parse(entity.filePath) to emptyMap()
+                if (isDownloadAvailable(entity.filePath)) {
+                    val uri =
+                        if (entity.filePath.startsWith("content://")) {
+                            Uri.parse(entity.filePath)
+                        } else {
+                            Uri.fromFile(File(entity.filePath))
+                        }
+                    return@runBlocking uri to emptyMap()
                 }
-                val file = File(entity.filePath)
-                if (file.isFile && file.canRead() && file.length() > 0L) {
-                    return@runBlocking Uri.fromFile(file) to emptyMap()
-                }
+                // File was deleted externally; drop the stale DB row and seamlessly fall back online.
+                runCatching { downloads.get().deleteById(trackId) }
             }
             resolveRemoteStream(trackId, providerId, title, artist, recovery, dataSpec.position)
         } ?: throw IOException("No stream URL for $trackId")
@@ -168,6 +173,12 @@ class TrackUriResolver(
                     if (track.artist.isNotBlank()) appendQueryParameter("a", track.artist)
                 }
                 .build()
+
+        private fun defaultFileAvailable(path: String): Boolean {
+            if (path.startsWith("content://")) return true
+            val file = File(path)
+            return file.isFile && file.canRead() && file.length() > 0L
+        }
 
         private fun placeholderTrack(
             id: String,

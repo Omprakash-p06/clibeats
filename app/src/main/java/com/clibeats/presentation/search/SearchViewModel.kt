@@ -255,6 +255,14 @@ class SearchViewModel
             }
         }
 
+        fun removeRecentSearch(trackId: String) {
+            viewModelScope.launch {
+                notices.confirm("Removed from recent searches") {
+                    appPreferences.removeRecentSearchTrack(trackId)
+                }
+            }
+        }
+
         fun onPlayRecent(
             tracks: List<Track>,
             index: Int,

@@ -101,11 +101,22 @@ class LibrarySnapshotManager
                             put(MediaStore.MediaColumns.DISPLAY_NAME, datedBackupName())
                             put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
                             put(MediaStore.MediaColumns.RELATIVE_PATH, PUBLIC_RELATIVE_PATH)
+                            put(MediaStore.MediaColumns.IS_PENDING, 1)
                         },
                     ) ?: error("Couldn't create the backup in Downloads")
-                resolver.openOutputStream(target, "wt")?.use { out ->
-                    source.inputStream().use { it.copyTo(out) }
-                } ?: error("Couldn't write the backup in Downloads")
+                runCatching {
+                    resolver.openOutputStream(target, "wt")?.use { out ->
+                        source.inputStream().use { it.copyTo(out) }
+                    } ?: error("Couldn't write the backup in Downloads")
+                    resolver.update(
+                        target,
+                        ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                        null,
+                        null,
+                    )
+                }.onFailure {
+                    runCatching { resolver.delete(target, null, null) }
+                }.getOrThrow()
             }
 
         /**
@@ -128,19 +139,40 @@ class LibrarySnapshotManager
             // A Context without a resolver (e.g. a test double) has no public copies to delete.
             val resolver = runCatching { context.contentResolver }.getOrNull() ?: return 0
             val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val selection =
+                "(${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ? OR " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?) AND " +
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?"
+            val args =
+                arrayOf(
+                    "$PUBLIC_RELATIVE_PATH%",
+                    PUBLIC_RELATIVE_PATH.trimEnd('/'),
+                    "$OLD_PUBLIC_RELATIVE_PATH%",
+                    "clibeats-backup%",
+                )
             val ids =
                 resolver.query(
                     collection,
                     arrayOf(MediaStore.MediaColumns._ID),
-                    "${MediaStore.MediaColumns.RELATIVE_PATH} IN (?, ?) AND " +
-                        "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
-                    arrayOf(PUBLIC_RELATIVE_PATH, OLD_PUBLIC_RELATIVE_PATH, "clibeats-backup%"),
+                    selection,
+                    args,
                     null,
                 )?.use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getLong(0)) } }.orEmpty()
-            return ids.count { id ->
-                runCatching { resolver.delete(ContentUris.withAppendedId(collection, id), null, null) > 0 }
-                    .getOrDefault(false)
+            var removed =
+                ids.count { id ->
+                    runCatching { resolver.delete(ContentUris.withAppendedId(collection, id), null, null) > 0 }
+                        .getOrDefault(false)
+                }
+            // Also clean up any older direct file on shared Downloads/CLIBeats if accessible.
+            runCatching {
+                @Suppress("DEPRECATION")
+                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val dir = File(downloadsDir, "CLIBeats")
+                dir.listFiles { _, name -> name.startsWith("clibeats-backup", ignoreCase = true) }
+                    ?.forEach { file -> if (file.isFile && file.delete()) removed++ }
             }
+            return removed
         }
 
         /**

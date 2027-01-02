@@ -50,8 +50,10 @@ internal class PlayerQueueExecutor(
         track: Track,
         beforeRadio: Boolean = true,
     ) = synchronized(queueController) {
+        val index =
+            queueController.addToQueue(player.currentMediaItemIndex, track, beforeRadio)
+                ?: return@synchronized
         startPlaybackService()
-        val index = queueController.addToQueue(player.currentMediaItemIndex, track, beforeRadio)
         player.addMediaItem(index, toMediaItem(track))
         if (player.playbackState == Player.STATE_IDLE || player.mediaItemCount == 1) {
             player.prepare()
@@ -99,8 +101,10 @@ internal class PlayerQueueExecutor(
 
     fun playNext(track: Track) =
         synchronized(queueController) {
+            val targetIndex =
+                queueController.playNext(player.currentMediaItemIndex, track)
+                    ?: return@synchronized
             startPlaybackService()
-            val targetIndex = queueController.playNext(player.currentMediaItemIndex, track)
             player.addMediaItem(targetIndex, toMediaItem(track))
             if (player.playbackState == Player.STATE_IDLE || player.mediaItemCount == 1) {
                 player.prepare()

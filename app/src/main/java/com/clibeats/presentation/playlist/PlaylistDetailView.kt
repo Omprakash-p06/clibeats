@@ -148,6 +148,8 @@ fun PlaylistDetailView(
     onReorder: ((List<Track>) -> Unit)? = null,
     /** Removes several songs at once (one save for a playlist); defaults to [onRemoveClick] for each. */
     onRemoveMany: ((List<Track>) -> Unit)? = onRemoveClick?.let { remove -> { list -> list.forEach(remove) } },
+    /** When false, tapping Remove in selection mode invokes [onRemoveMany] directly (caller owns the dialog). */
+    confirmRemoveInBar: Boolean = true,
     downloadedIds: Set<String> = emptySet(),
     downloads: Map<String, DownloadStatus> = emptyMap(),
     /** Songs shown greyed out until they finish downloading (the Downloaded playlist's queue). */
@@ -249,7 +251,19 @@ fun PlaylistDetailView(
                     selection.favorite(selectedTracks)
                     selectedIds = emptySet()
                 },
-                onRemove = if (onRemoveMany != null) ({ confirmRemove = true }) else null,
+                onRemove =
+                    if (onRemoveMany != null) {
+                        {
+                            if (confirmRemoveInBar) {
+                                confirmRemove = true
+                            } else {
+                                onRemoveMany(selectedTracks)
+                                selectedIds = emptySet()
+                            }
+                        }
+                    } else {
+                        null
+                    },
                 onMore = selectedTracks.singleOrNull()?.let { only -> { selection.more(only) } },
             )
         } else {

@@ -5,6 +5,7 @@
     "SwallowedException",
     "LongMethod",
     "CyclomaticComplexMethod",
+    "ReturnCount",
 )
 
 package com.clibeats.data.scan
@@ -41,6 +42,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -57,10 +59,17 @@ sealed interface ScanStatus {
 }
 
 /**
- * Scans a user-picked SAF folder (no storage permission needed) for audio files and stores
- * them as `local` songs. Titles/artists/albums come from the file's tags, not its name.
+ * Scans user-picked SAF folders and MediaStore's default Music folder for audio files and stores
+ * them as `local` songs.
+ *
+ * Optimizations & accuracy guarantees:
+ * - Walks folders in parallel and processes metadata with bounded IO parallelism ([PARALLEL_READS]).
+ * - Skips `MediaMetadataRetriever` on unchanged files while still verifying file existence so externally
+ *   deleted files are pruned immediately, even if another configured tree failed.
+ * - Uses MediaStore columns for instant title/artist/album/duration on default Music files.
+ * - Content-addressed album cover deduplication avoids re-decoding shared album covers per song.
  */
-@Suppress("LargeClass")
+@Suppress("LargeClass", "TooManyFunctions")
 @Singleton
 class LocalMusicScanner
     @Inject
@@ -85,6 +94,15 @@ class LocalMusicScanner
             val relativePath: String,
             /** Direct URI (e.g. MediaStore content URI); when null, derived from SAF treeUri + documentId. */
             val contentUri: Uri? = null,
+            /** Optional absolute path hint (e.g. MediaStore DATA column) for fast existence checks. */
+            val filePathHint: String? = null,
+            /** Pre-indexed metadata from MediaStore when available (avoids redundant extraction). */
+            val indexedTitle: String? = null,
+            val indexedArtist: String? = null,
+            val indexedAlbum: String? = null,
+            val indexedDurationMs: Long = 0L,
+            /** Whether this entry came from MediaStore (can be stale after external file deletion). */
+            val fromMediaStore: Boolean = false,
         )
 
         private fun resolveDocUri(
@@ -108,11 +126,10 @@ class LocalMusicScanner
 
         /**
          * Scans every chosen music folder in one pass and returns the number of local tracks.
-         * One pass matters: "remove songs that are gone" must see all folders, or scanning one
-         * folder would delete the others' songs.
          *
-         * [force] (the Rescan button) re-reads every file's tags and cover, so edits show up even when
-         * the tag editor didn't change the file's date. Otherwise unchanged files are skipped.
+         * [force] re-reads tags/covers even when `lastModified` is unchanged; standard rescan uses
+         * incremental verification (`force = false`) so unchanged files finish in milliseconds while
+         * added, modified, and deleted files update immediately.
          */
         suspend fun scan(
             treeUris: List<Uri>,
@@ -122,15 +139,17 @@ class LocalMusicScanner
                 mutex.withLock {
                     try {
                         _status.value = ScanStatus.Scanning(0, 0)
-                        // A revoked/unreadable tree is a failure, not an empty folder: deleting its
-                        // songs (and cascading to playlists) is exactly the data loss this guards.
                         val results =
-                            treeUris.map { tree ->
-                                tree to
-                                    runCatching { listDocuments(tree) }.fold(
-                                        onSuccess = { ListResult.Ok(it) },
-                                        onFailure = { ListResult.Failed },
-                                    )
+                            coroutineScope {
+                                treeUris.map { tree ->
+                                    async(Dispatchers.IO) {
+                                        tree to
+                                            runCatching { listDocuments(tree) }.fold(
+                                                onSuccess = { ListResult.Ok(it) },
+                                                onFailure = { ListResult.Failed },
+                                            )
+                                    }
+                                }.awaitAll()
                             }
                         val listings =
                             results.mapNotNull { (tree, result) ->
@@ -138,8 +157,6 @@ class LocalMusicScanner
                             }
                         val anyTreeFailed = results.any { (_, result) -> result is ListResult.Failed }
                         val existing = songDao.getLocalSongs().associateBy { it.id }
-                        // A successful empty listing means files were removed. A failed listing
-                        // (unmounted SD card or revoked permission) cannot establish that.
                         if (treeUris.isNotEmpty() && listings.isEmpty()) {
                             _status.value =
                                 ScanStatus.Failed(
@@ -147,12 +164,21 @@ class LocalMusicScanner
                                 )
                             return@withLock existing.size
                         }
+                        // Always include CLIBeats downloads in Music/CLIBeats (no extra permission needed on API 29+).
+                        val cliBeatsTree = Uri.parse(CLIBEATS_DOWNLOADS_URI)
+                        val cliBeatsDocs = runCatching { queryMediaStoreMusic(onlyCliBeats = true) }.getOrNull()
+                        val allListings =
+                            if (!cliBeatsDocs.isNullOrEmpty()) {
+                                listings + (cliBeatsTree to Listing(cliBeatsDocs, emptyList()))
+                            } else {
+                                listings
+                            }
                         // Nested/overlapping folder picks list the same file twice; keep one.
                         val pairs =
-                            listings
+                            allListings
                                 .flatMap { (tree, listing) -> listing.audio.map { tree to it } }
                                 .distinctBy { it.second.documentId }
-                        // Pass 1: publish discovered audio files immediately so the library updates at once.
+                        // Pass 1: publish newly discovered audio files immediately (only when new files exist).
                         val placeholders =
                             pairs.mapNotNull { (treeUri, doc) ->
                                 val id = ProviderId.composite(LOCAL, doc.documentId)
@@ -160,9 +186,11 @@ class LocalMusicScanner
                                 val uri = resolveDocUri(treeUri, doc)
                                 fallbackEntity(doc, id, uri).copy(cachedAt = RETRY_NEXT_SCAN)
                             }
-                        placeholders.chunked(DB_CHUNK).forEach { songDao.insertAllIfAbsent(it) }
+                        if (placeholders.isNotEmpty()) {
+                            placeholders.chunked(DB_CHUNK).forEach { songDao.insertAllIfAbsent(it) }
+                        }
 
-                        // Pass 2: read tags & embedded artwork in parallel on a bounded IO dispatcher.
+                        // Pass 2: verify existence & read tags/embedded artwork in parallel.
                         val done = AtomicInteger(0)
 
                         @OptIn(ExperimentalCoroutinesApi::class)
@@ -174,6 +202,7 @@ class LocalMusicScanner
                                         currentCoroutineContext().ensureActive()
                                         val id = ProviderId.composite(LOCAL, doc.documentId)
                                         val previous = existing[id]
+                                        val uri = resolveDocUri(treeUri, doc)
                                         val unchanged =
                                             !force &&
                                                 previous?.cachedAt == doc.lastModified &&
@@ -181,7 +210,15 @@ class LocalMusicScanner
                                                 artworkCache.hasUsableArtwork(previous.artworkUrl)
                                         val entity =
                                             if (previous != null && unchanged) {
-                                                previous
+                                                // MediaStore rows can linger after an external file manager deletes a
+                                                // file; verify existence fast before keeping an unchanged cached row.
+                                                if (doc.fromMediaStore && !isStillAccessible(uri, doc.filePathHint)) {
+                                                    null
+                                                } else if (previous.streamUrl != uri.toString()) {
+                                                    previous.copy(streamUrl = uri.toString())
+                                                } else {
+                                                    previous
+                                                }
                                             } else {
                                                 readTags(treeUri, doc, id, previous)
                                             }
@@ -191,31 +228,36 @@ class LocalMusicScanner
                                         }
                                         entity
                                     }
-                                }.awaitAll()
+                                }.awaitAll().filterNotNull()
                             }
                         val changed = found.filter { it != existing[it.id] }
-                        changed.chunked(DB_CHUNK).forEach { batch ->
-                            songDao.upsertAll(batch)
-                            batch.forEach { song ->
-                                val oldArtwork = existing[song.id]?.artworkUrl
-                                if (oldArtwork != song.artworkUrl) artworkCache.delete(oldArtwork)
+                        if (changed.isNotEmpty()) {
+                            changed.chunked(DB_CHUNK).forEach { batch -> songDao.upsertAll(batch) }
+                        }
+
+                        val foundIds = found.mapTo(HashSet()) { it.id }
+                        val toDelete =
+                            if (!anyTreeFailed) {
+                                existing.keys.filterNot { it in foundIds }
+                            } else {
+                                // Prune missing songs belonging to trees that succeeded even if another tree failed.
+                                val succeededPrefixes =
+                                    listings.mapNotNull { (tree, _) -> treeRootId(tree) } +
+                                        listOfNotNull(CLIBEATS_DOWNLOADS_ROOT_ID.takeIf { cliBeatsDocs != null })
+                                existing.keys.filter { id ->
+                                    id !in foundIds && succeededPrefixes.any { prefix -> belongsToTree(id, prefix) }
+                                }
                             }
+                        if (toDelete.isNotEmpty()) {
+                            toDelete.chunked(DB_CHUNK).forEach { batch -> songDao.deleteByIds(batch) }
                         }
                         if (!anyTreeFailed) {
-                            val foundIds = found.mapTo(HashSet()) { it.id }
-                            // Also drops stale rows for playlist files the old scanner stored as tracks.
-                            val toDelete = existing.keys.filterNot { it in foundIds }
-                            toDelete.chunked(DB_CHUNK).forEach { batch ->
-                                songDao.deleteByIds(batch)
-                                batch.forEach { id -> artworkCache.delete(existing[id]?.artworkUrl) }
-                            }
-                            // Every song now points at the new cover folder; drop the pre-2.3 copies.
-                            runCatching { File(context.filesDir, ARTWORK_DIR).deleteRecursively() }
-                            // Covers of edited or removed songs that were left behind.
+                            val legacyDir = File(context.filesDir, ARTWORK_DIR)
+                            if (legacyDir.exists()) runCatching { legacyDir.deleteRecursively() }
                             runCatching { artworkCache.deleteUnused(found.map { it.artworkUrl }) }
                         }
-                        // Covers saved full size by older versions shrink once (same files, same URLs).
-                        runCatching { artworkCache.shrinkSaved() }
+                        runCatching { artworkCache.shrinkSavedOnce() }
+
                         val keepPlaylistIds = HashSet<String>()
                         listings.forEach { (treeUri, listing) ->
                             val pathToId =
@@ -247,6 +289,13 @@ class LocalMusicScanner
             }
 
         private fun scanned(doc: AudioDoc) = doc.relativePath to doc.documentId
+
+        private fun treeRootId(treeUri: Uri): String? =
+            if (treeUri.toString() == DEFAULT_MUSIC_URI) {
+                DEFAULT_MUSIC_ROOT_ID
+            } else {
+                runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            }
 
         private fun listDocuments(treeUri: Uri): Listing {
             if (treeUri.toString() == DEFAULT_MUSIC_URI) return listDefaultMusicFolder()
@@ -289,7 +338,15 @@ class LocalMusicScanner
                             // Checked before isAudio: M3U mime types start with "audio/".
                             PlaylistFileParser.isPlaylistFile(mime, name) ->
                                 playlists += AudioDoc(docId, name, modified, path)
-                            isAudio(mime, name) && sizeBytes != 0L -> result += AudioDoc(docId, name, modified, path)
+                            isAudio(mime, name) && sizeBytes != 0L ->
+                                result +=
+                                    AudioDoc(
+                                        documentId = docId,
+                                        name = name,
+                                        lastModified = modified,
+                                        relativePath = path,
+                                        filePathHint = primaryFilePathHint(docId),
+                                    )
                             name.substringAfterLast('.', "").lowercase() in ANIMATED_COVER_EXTENSIONS ->
                                 images += AudioDoc(docId, name, modified, path)
                         }
@@ -298,6 +355,14 @@ class LocalMusicScanner
                 }
             }
             return Listing(result, playlists, images)
+        }
+
+        private fun primaryFilePathHint(documentId: String): String? {
+            if (!documentId.startsWith("primary:")) return null
+            val rel = documentId.removePrefix("primary:").trimStart('/')
+            if (rel.isEmpty()) return null
+            val base = runCatching { Environment.getExternalStorageDirectory() }.getOrNull() ?: return null
+            return File(base, rel).absolutePath
         }
 
         private fun hasAudioPermission(): Boolean {
@@ -317,16 +382,13 @@ class LocalMusicScanner
             return Listing(audio, playlists)
         }
 
-        private fun queryMediaStoreMusic(): List<AudioDoc> {
+        private fun queryMediaStoreMusic(onlyCliBeats: Boolean = false): List<AudioDoc> {
             val result = mutableListOf<AudioDoc>()
             val useRelPath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-            val pathColumn =
-                if (useRelPath) {
-                    MediaStore.Audio.Media.RELATIVE_PATH
-                } else {
-                    @Suppress("DEPRECATION")
-                    MediaStore.Audio.Media.DATA
-                }
+
+            @Suppress("DEPRECATION")
+            val dataColumn = MediaStore.Audio.Media.DATA
+            val pathColumn = if (useRelPath) MediaStore.Audio.Media.RELATIVE_PATH else dataColumn
             val projection =
                 arrayOf(
                     MediaStore.Audio.Media._ID,
@@ -335,6 +397,11 @@ class LocalMusicScanner
                     MediaStore.Audio.Media.DATE_MODIFIED,
                     pathColumn,
                     MediaStore.Audio.Media.SIZE,
+                    MediaStore.Audio.Media.TITLE,
+                    MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.ALBUM,
+                    MediaStore.Audio.Media.DURATION,
+                    dataColumn,
                 )
             val baseSelection =
                 if (useRelPath) {
@@ -353,7 +420,13 @@ class LocalMusicScanner
                         append(" AND ${MediaStore.Audio.Media.IS_TRASHED} = 0")
                     }
                 }
-            val args = if (useRelPath) arrayOf("Music/%", "Music") else arrayOf("%/Music/%")
+            val args =
+                when {
+                    onlyCliBeats && useRelPath -> arrayOf("Music/CLIBeats/%", "Music/CLIBeats")
+                    onlyCliBeats -> arrayOf("%/Music/CLIBeats/%")
+                    useRelPath -> arrayOf("Music/%", "Music")
+                    else -> arrayOf("%/Music/%")
+                }
             context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 projection,
@@ -370,15 +443,80 @@ class LocalMusicScanner
                     val rawPath = c.getString(MEDIA_COL_PATH).orEmpty()
                     val sizeBytes = if (c.isNull(MEDIA_COL_SIZE)) 0L else c.getLong(MEDIA_COL_SIZE)
                     if (!isValidMediaStoreEntry(name, mime, sizeBytes, rawPath)) continue
+                    val title = if (c.isNull(MEDIA_COL_TITLE)) null else c.getString(MEDIA_COL_TITLE)
+                    val artist = if (c.isNull(MEDIA_COL_ARTIST)) null else c.getString(MEDIA_COL_ARTIST)
+                    val album = if (c.isNull(MEDIA_COL_ALBUM)) null else c.getString(MEDIA_COL_ALBUM)
+                    val durationMs = if (c.isNull(MEDIA_COL_DURATION)) 0L else c.getLong(MEDIA_COL_DURATION)
+                    val fileHint = if (c.isNull(MEDIA_COL_DATA)) null else c.getString(MEDIA_COL_DATA)
                     val folderInPrimary = extractPrimaryMusicDir(rawPath, useRelPath)
                     val docId = "primary:$folderInPrimary/$name"
                     val subDir = folderInPrimary.removePrefix("Music").trim('/')
                     val relPath = PlaylistFileParser.normalize(if (subDir.isEmpty()) name else "$subDir/$name")
                     val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId)
-                    result += AudioDoc(docId, name, modifiedMs, relPath, contentUri)
+                    result +=
+                        AudioDoc(
+                            documentId = docId,
+                            name = name,
+                            lastModified = modifiedMs,
+                            relativePath = relPath,
+                            contentUri = contentUri,
+                            filePathHint = fileHint,
+                            indexedTitle = cleanMediaStoreTag(title),
+                            indexedArtist = cleanMediaStoreTag(artist),
+                            indexedAlbum = cleanMediaStoreTag(album),
+                            indexedDurationMs = durationMs.coerceAtLeast(0L),
+                            fromMediaStore = true,
+                        )
                 }
             }
             return result
+        }
+
+        private fun cleanMediaStoreTag(value: String?): String? =
+            value?.trim()?.takeIf { it.isNotEmpty() && !it.equals("<unknown>", ignoreCase = true) }
+
+        private fun isStillAccessible(
+            uri: Uri,
+            filePathHint: String?,
+        ): Boolean {
+            if (!filePathHint.isNullOrBlank()) {
+                val file = File(filePathHint)
+                if (file.isFile && file.length() > 0L) return true
+            }
+            return try {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    afd.length != 0L
+                } ?: false
+            } catch (_: FileNotFoundException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
+            } catch (_: SecurityException) {
+                // Revoked permission is not proof of deletion; keep existing row.
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        private fun isDefinitelyMissing(
+            uri: Uri,
+            filePathHint: String?,
+        ): Boolean {
+            if (!filePathHint.isNullOrBlank()) {
+                val file = File(filePathHint)
+                if (file.isFile && file.length() > 0L) return false
+            }
+            return try {
+                val afd = context.contentResolver.openAssetFileDescriptor(uri, "r") ?: return true
+                afd.use { it.length == 0L }
+            } catch (_: FileNotFoundException) {
+                true
+            } catch (_: IllegalArgumentException) {
+                true
+            } catch (_: Exception) {
+                false
+            }
         }
 
         private fun extractPrimaryMusicDir(
@@ -470,32 +608,40 @@ class LocalMusicScanner
         }
 
         /**
-         * Reads [doc]'s tags and cover. If the file can't be read at all (e.g. the folder's permission
-         * was just removed), the song keeps its [previous] details and is marked to be read again on the
-         * next scan, instead of being saved as a bare filename with no cover.
+         * Reads [doc]'s tags and cover.
+         * Returns `null` when the file no longer exists on disk (e.g. stale MediaStore row after
+         * external deletion) so the caller prunes it cleanly instead of resurrecting a dead song.
          */
         private fun readTags(
             treeUri: Uri,
             doc: AudioDoc,
             id: String,
             previous: SongEntity?,
-        ): SongEntity {
+        ): SongEntity? {
             val uri = resolveDocUri(treeUri, doc)
+            if (doc.fromMediaStore && !isStillAccessible(uri, doc.filePathHint)) {
+                return null
+            }
             val retriever = MediaMetadataRetriever()
-            var title: String? = null
-            var artist: String? = null
-            var album: String? = null
-            var durationMs = 0L
+            var title: String? = doc.indexedTitle
+            var artist: String? = doc.indexedArtist
+            var album: String? = doc.indexedAlbum
+            var durationMs = doc.indexedDurationMs
             var artworkPath: String? = null
             try {
                 retriever.setDataSource(context, uri)
                 title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                    ?.takeIf { it.isNotBlank() } ?: title
                 artist =
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                        ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                    (
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                            ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                    )?.takeIf { it.isNotBlank() } ?: artist
                 album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                    ?.takeIf { it.isNotBlank() } ?: album
                 durationMs =
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                        ?.takeIf { it > 0L } ?: durationMs
                 var picture = retriever.embeddedPicture
                 val needFallback =
                     doc.name.substringAfterLast('.', "").lowercase() in WEBM_EXTENSIONS &&
@@ -509,8 +655,11 @@ class LocalMusicScanner
                 }
                 artworkPath =
                     picture?.let { artworkCache.save(id, it) ?: throw IOException("Could not save local artwork") }
+            } catch (e: FileNotFoundException) {
+                return null
             } catch (e: Exception) {
-                // Unreadable: keep what we had (or filename fallbacks), and retry on the next scan.
+                if (isDefinitelyMissing(uri, doc.filePathHint)) return null
+                // Transient/unreadable format: keep what we had (or filename fallbacks), and retry next scan.
                 return (previous ?: fallbackEntity(doc, id, uri)).copy(cachedAt = RETRY_NEXT_SCAN)
             } finally {
                 runCatching { retriever.release() }
@@ -545,10 +694,10 @@ class LocalMusicScanner
             uri: Uri,
         ) = SongEntity(
             id = id,
-            title = doc.name.substringBeforeLast('.'),
-            artist = UNKNOWN_ARTIST,
-            album = UNKNOWN_ALBUM,
-            durationMs = 0L,
+            title = doc.indexedTitle ?: doc.name.substringBeforeLast('.'),
+            artist = doc.indexedArtist ?: UNKNOWN_ARTIST,
+            album = doc.indexedAlbum ?: UNKNOWN_ALBUM,
+            durationMs = doc.indexedDurationMs,
             artworkUrl = null,
             streamUrl = uri.toString(),
             providerId = LOCAL,
@@ -561,6 +710,9 @@ class LocalMusicScanner
 
             /** Sentinel URI representing Android's default `Internal Storage / Music` folder via MediaStore. */
             const val DEFAULT_MUSIC_URI = "clibeats://default-music"
+            private const val DEFAULT_MUSIC_ROOT_ID = "primary:Music"
+            private const val CLIBEATS_DOWNLOADS_URI = "clibeats://downloads-music"
+            private const val CLIBEATS_DOWNLOADS_ROOT_ID = "primary:Music/CLIBeats"
             private const val MAX_PLAYLIST_WALK_DEPTH = 6
             private const val MEDIA_COL_ID = 0
             private const val MEDIA_COL_NAME = 1
@@ -568,13 +720,18 @@ class LocalMusicScanner
             private const val MEDIA_COL_MODIFIED = 3
             private const val MEDIA_COL_PATH = 4
             private const val MEDIA_COL_SIZE = 5
+            private const val MEDIA_COL_TITLE = 6
+            private const val MEDIA_COL_ARTIST = 7
+            private const val MEDIA_COL_ALBUM = 8
+            private const val MEDIA_COL_DURATION = 9
+            private const val MEDIA_COL_DATA = 10
             private const val MS_PER_SEC = 1_000L
             private const val UNKNOWN_ARTIST = "Unknown Artist"
             private const val UNKNOWN_ALBUM = "Unknown Album"
             private const val PROGRESS_EVERY = 10
 
-            /** Files read at the same time. More barely helps: storage, not CPU, is the limit. */
-            private const val PARALLEL_READS = 4
+            /** Bounded IO parallelism for fast multi-file metadata extraction on flash storage. */
+            private const val PARALLEL_READS = 8
 
             /** cached_at for a file whose tags couldn't be read: never matches a real date, so it's retried. */
             private const val RETRY_NEXT_SCAN = 0L
@@ -585,11 +742,21 @@ class LocalMusicScanner
             private const val COL_SIZE = 4
             private const val DB_CHUNK = 500
             private val AUDIO_EXTENSIONS =
-                setOf("flac", "mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "alac", "weba", "mka")
+                setOf("flac", "mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "alac", "weba", "webm", "mka")
             private val WEBM_EXTENSIONS = setOf("weba", "webm", "mka")
 
             /** ExoPlayer has no AIFF reader: listing these would only add songs that fail to play. */
             private val UNPLAYABLE_EXTENSIONS = setOf("aiff", "aif", "aifc")
+
+            /** True when local song [songId] (`local:<documentId>`) lives inside a tree rooted at [treeRootId]. */
+            internal fun belongsToTree(
+                songId: String,
+                treeRootId: String,
+            ): Boolean {
+                val docId = ProviderId.rawSourceId(LOCAL, songId)
+                val normalizedRoot = treeRootId.trimEnd('/')
+                return docId == normalizedRoot || docId.startsWith("$normalizedRoot/")
+            }
 
             fun isAudio(
                 mime: String,

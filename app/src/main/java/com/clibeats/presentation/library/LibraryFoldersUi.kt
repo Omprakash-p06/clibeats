@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +27,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -56,6 +63,7 @@ import com.clibeats.presentation.component.SongTableHeader
 import com.clibeats.presentation.component.SongTableRow
 import com.clibeats.presentation.component.TrackArtwork
 import com.clibeats.presentation.playlist.PlayButton
+import com.clibeats.presentation.playlist.PlaylistViewMode
 import com.clibeats.presentation.search.formatDuration
 import com.clibeats.presentation.theme.CliBeatsAccent
 import com.clibeats.presentation.theme.CliBeatsBorderInactive
@@ -67,35 +75,78 @@ import com.clibeats.presentation.theme.CliBeatsTextSecondary
 import com.clibeats.presentation.theme.LocalAccentColor
 
 /**
- * Local storage Folders browser inside Library: always sorted A–Z with no cluttering sort bar,
- * showing each music folder with song count, and a dedicated Playlists entry always pinned at
- * the bottom below the music folders when local `.m3u8` / `.m3u` / `.pls` playlists exist.
+ * Local storage Folders browser inside Library: supports Small Grid, Large Grid, List, and Details
+ * view modes alongside sorting, with a dedicated Playlists entry pinned at the bottom when local
+ * `.m3u8` / `.m3u` / `.pls` playlists exist.
  */
 @Composable
 internal fun FolderBrowser(
     folders: List<FolderGroup>,
     localPlaylists: List<LocalFolderPlaylist> = emptyList(),
+    folderSort: GroupSort = GroupSort.A_TO_Z,
+    viewMode: PlaylistViewMode = PlaylistViewMode.DETAILS,
     listState: LazyListState,
+    gridState: LazyGridState = rememberLazyGridState(),
     onOpenFolder: (FolderGroup) -> Unit,
     onPlayFolder: (FolderGroup) -> Unit,
     onOpenPlaylistsHub: () -> Unit = {},
 ) {
+    val alphabetical = folderSort == GroupSort.A_TO_Z || folderSort == GroupSort.Z_TO_A
+    if (viewMode.isGrid) {
+        AlphabetFastScrollbar(
+            gridState = gridState,
+            labels = folders.map { it.name },
+            alphabetical = alphabetical,
+            enabled = alphabetical && folders.isNotEmpty(),
+            descending = folderSort == GroupSort.Z_TO_A,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(viewMode.columns),
+                state = gridState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 10.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(folders, key = { it.path.lowercase() }) { folder ->
+                    FolderTile(
+                        folder = folder,
+                        large = viewMode == PlaylistViewMode.GRID_LARGE,
+                        onClick = { onOpenFolder(folder) },
+                        onPlay = { onPlayFolder(folder) },
+                    )
+                }
+                if (localPlaylists.isNotEmpty()) {
+                    item(key = "local_playlists_hub_entry", span = { GridItemSpan(maxLineSpan) }) {
+                        PlaylistsHubEntryRow(
+                            playlistCount = localPlaylists.size,
+                            onClick = onOpenPlaylistsHub,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     AlphabetFastScrollbar(
         listState = listState,
         labels = folders.map { it.name },
-        alphabetical = true,
-        enabled = folders.isNotEmpty(),
+        alphabetical = alphabetical,
+        enabled = alphabetical && folders.isNotEmpty(),
+        descending = folderSort == GroupSort.Z_TO_A,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (viewMode == PlaylistViewMode.LIST) 6.dp else 10.dp),
         ) {
             items(folders, key = { it.path.lowercase() }) { folder ->
                 FolderRow(
                     folder = folder,
+                    compact = viewMode == PlaylistViewMode.LIST,
                     onClick = { onOpenFolder(folder) },
                     onPlay = { onPlayFolder(folder) },
                 )
@@ -109,6 +160,72 @@ internal fun FolderBrowser(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FolderTile(
+    folder: FolderGroup,
+    large: Boolean,
+    onClick: () -> Unit,
+    onPlay: () -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    val shape = RoundedCornerShape(6.dp)
+    val trackWord = if (folder.trackCount == 1) "1 track" else "${folder.trackCount} tracks"
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(CliBeatsSurface)
+                .border(1.dp, CliBeatsBorderInactive, shape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(if (large) 10.dp else 8.dp),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(CliBeatsSurfaceVariant)
+                    .border(1.dp, CliBeatsDivider, RoundedCornerShape(4.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Folder,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(if (large) 44.dp else 32.dp),
+            )
+            if (folder.tracks.isNotEmpty()) {
+                Box(modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
+                    PlayButton(title = folder.name, size = if (large) 30.dp else 24.dp, onClick = onPlay)
+                }
+            }
+        }
+        Spacer(Modifier.height(if (large) 8.dp else 6.dp))
+        Text(
+            text = folder.name,
+            style =
+                if (large) {
+                    MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                } else {
+                    MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                },
+            color = CliBeatsTextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = trackWord,
+            style = MaterialTheme.typography.labelSmall,
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
     }
 }
 
@@ -317,6 +434,7 @@ private fun LocalHubPlaylistRow(
 @Composable
 private fun FolderRow(
     folder: FolderGroup,
+    compact: Boolean = false,
     onClick: () -> Unit,
     onPlay: () -> Unit,
 ) {
@@ -330,13 +448,13 @@ private fun FolderRow(
                 .background(CliBeatsSurface)
                 .border(1.dp, CliBeatsBorderInactive, shape)
                 .clickable(role = Role.Button, onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .padding(horizontal = 12.dp, vertical = if (compact) 8.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier =
                 Modifier
-                    .size(FOLDER_ICON_BOX)
+                    .size(if (compact) 34.dp else FOLDER_ICON_BOX)
                     .clip(RoundedCornerShape(4.dp))
                     .background(CliBeatsSurfaceVariant)
                     .border(1.dp, CliBeatsDivider, RoundedCornerShape(4.dp)),
@@ -346,19 +464,24 @@ private fun FolderRow(
                 imageVector = Icons.Outlined.Folder,
                 contentDescription = null,
                 tint = accent,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(if (compact) 18.dp else 24.dp),
             )
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = folder.name,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                style =
+                    if (compact) {
+                        MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                    } else {
+                        MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+                    },
                 color = CliBeatsTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (folder.parentPath.isNotBlank()) {
+            if (!compact && folder.parentPath.isNotBlank()) {
                 Text(
                     text = folder.path,
                     style = MaterialTheme.typography.labelSmall,
@@ -387,12 +510,12 @@ private fun FolderRow(
                 color = accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp),
+                modifier = Modifier.padding(top = if (compact) 0.dp else 2.dp),
             )
         }
         if (folder.tracks.isNotEmpty()) {
             Spacer(Modifier.width(8.dp))
-            PlayButton(title = folder.name, size = PLAY_BTN_DP, onClick = onPlay)
+            PlayButton(title = folder.name, size = if (compact) 28.dp else PLAY_BTN_DP, onClick = onPlay)
         } else {
             Spacer(Modifier.width(8.dp))
             Text(text = "›", style = MaterialTheme.typography.titleLarge, color = CliBeatsTextSecondary)
@@ -422,7 +545,8 @@ internal fun OpenedFolderView(
     val accent = LocalAccentColor.current
     val listState = rememberLazyListState()
     val trackHeaderOffset = 1
-    val alphabetical = trackSort == TrackSort.A_TO_Z || trackSort == TrackSort.ARTIST
+    val alphabetical =
+        trackSort == TrackSort.A_TO_Z || trackSort == TrackSort.Z_TO_A || trackSort == TrackSort.ARTIST
     val scrollLabels =
         if (trackSort == TrackSort.ARTIST) {
             folder.tracks.map { it.artist }
@@ -517,6 +641,7 @@ internal fun OpenedFolderView(
             alphabetical = alphabetical,
             enabled = alphabetical,
             headerOffset = trackHeaderOffset,
+            descending = trackSort == TrackSort.Z_TO_A,
             modifier = Modifier.weight(1f),
         ) {
             LazyColumn(

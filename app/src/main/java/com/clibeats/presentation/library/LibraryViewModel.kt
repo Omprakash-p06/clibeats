@@ -99,6 +99,9 @@ class LibraryViewModel
         /** How Albums are ordered (recently played first unless changed; remembered separately). */
         val albumSort: StateFlow<GroupSort> = sortFlow(appPreferences?.libraryAlbumSort)
 
+        /** How Folders are ordered (A–Z ascending by default; supports Z–A descending and more). */
+        val folderSort: StateFlow<GroupSort> = sortFlow(appPreferences?.libraryFolderSort, default = GroupSort.A_TO_Z)
+
         fun setTrackSort(sort: TrackSort) {
             viewModelScope.launch { appPreferences?.setLibraryTrackSort(sort.name) }
         }
@@ -109,6 +112,10 @@ class LibraryViewModel
 
         fun setAlbumSort(sort: GroupSort) {
             viewModelScope.launch { appPreferences?.setLibrarySort(albums = true, sort.name) }
+        }
+
+        fun setFolderSort(sort: GroupSort) {
+            viewModelScope.launch { appPreferences?.setLibraryFolderSort(sort.name) }
         }
 
         /** Artists / Albums layout (grids, list, details); remembered across launches. */
@@ -179,6 +186,7 @@ class LibraryViewModel
             val trackSort: TrackSort,
             val artistSort: GroupSort,
             val albumSort: GroupSort,
+            val folderSort: GroupSort,
         )
 
         private data class LibrarySources(
@@ -189,7 +197,7 @@ class LibraryViewModel
         )
 
         private val sortsFlow: Flow<SortBundle> =
-            combine(trackSort, artistSort, albumSort, ::SortBundle)
+            combine(trackSort, artistSort, albumSort, folderSort, ::SortBundle)
 
         @OptIn(ExperimentalCoroutinesApi::class)
         private val sourcesFlow: Flow<LibrarySources> =
@@ -219,7 +227,7 @@ class LibraryViewModel
                         localPlaylists = sources.localPlaylists,
                         playCounts = counts,
                         lastPlayed = last,
-                        folderSort = GroupSort.A_TO_Z,
+                        folderSort = sorts.folderSort,
                         trackSort = sorts.trackSort,
                     )
                 val localFolderPlaylists = buildLocalFolderPlaylists(sources.localPlaylists)

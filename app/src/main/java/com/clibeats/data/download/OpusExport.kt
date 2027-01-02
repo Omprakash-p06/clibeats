@@ -61,7 +61,7 @@ internal object OpusExport {
             else -> null
         }
 
-    private fun sourceFormat(bytes: ByteArray): DownloadFormat? =
+    internal fun sourceFormat(bytes: ByteArray): DownloadFormat? =
         when {
             DownloadFormat.sniff(bytes, bytes.size).extension == "webm" -> webm
             isOggOpus(bytes) -> opus

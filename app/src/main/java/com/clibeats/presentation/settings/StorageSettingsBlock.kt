@@ -73,15 +73,6 @@ internal fun formatMb(mb: Int): String =
 
 private fun trimZeros(number: String): String = if ('.' in number) number.trimEnd('0').trimEnd('.') else number
 
-/** State + actions for exporting downloaded songs to Music/CLIBeats or a picked folder. */
-internal class MoveFromCacheUi(
-    val isMoving: Boolean = false,
-    val message: String? = null,
-    val onMoveAllDefault: () -> Unit = {},
-    val onMoveAll: () -> Unit = {},
-    val onMoveSingle: (String) -> Unit = {},
-)
-
 /** What Storage & cache can do besides the two caches and lyrics. */
 internal class StorageActions(
     val onClearLocalCovers: () -> Unit = {},
@@ -190,7 +181,7 @@ internal fun StorageSettingsBlock(
             SizeLine(
                 title = "Downloads",
                 value = if (downloads > 0L) formatSize(downloads) else "Nothing downloaded",
-                hint = "Songs saved for offline.",
+                hint = "Saved in Music/CLIBeats.",
                 action = if (downloads > 0L) "Manage" else null,
                 actionColor = accent,
                 actionDescription = "Manage downloads",
@@ -263,15 +254,13 @@ private fun Legend(
     }
 }
 
-/** Settings → Downloads: every downloaded song, exporting copies to a folder, or removing one or all. */
-@Suppress("LongMethod")
+/** Settings → Downloads: every downloaded song in Music/CLIBeats, with removal controls. */
 @Composable
 internal fun DownloadsSettingsBlock(
     downloadedItems: List<DownloadedSongItem>,
     downloadedBytes: Long,
-    onDeleteDownload: (String) -> Unit,
+    onDeleteDownload: (DownloadedSongItem) -> Unit,
     onClearAll: () -> Unit,
-    moveCache: MoveFromCacheUi = MoveFromCacheUi(),
 ) {
     val accent = LocalAccentColor.current
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -284,55 +273,19 @@ internal fun DownloadsSettingsBlock(
             Text(text = formatSize(downloadedBytes), style = MaterialTheme.typography.headlineSmall, color = accent)
             Text(
                 text =
-                    "Saved privately inside app storage (files/downloads/) with covers and lyrics — " +
-                        "clearing cache never removes downloads. Export copies them to any folder.",
+                    "Saved directly in Internal Storage / Music / CLIBeats with cover art and lyrics — " +
+                        "also appears in Local music → Folders → CLIBeats. Clearing cache never removes downloads.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(
-                text = "Opus (.opus) with title, artist, album, cover and available lyrics embedded.",
-                style = MaterialTheme.typography.labelSmall,
-                color = accent,
-            )
             if (downloadedItems.isNotEmpty()) {
                 TuiButton(
-                    text = if (moveCache.isMoving) "EXPORTING..." else "EXPORT TO MUSIC/CLIBEATS",
-                    enabled = !moveCache.isMoving,
-                    onClick = moveCache.onMoveAllDefault,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = "Export downloaded songs to Music/CLIBeats" },
-                )
-                Text(
-                    text = "Default: Internal Storage / Music / CLIBeats",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TuiButton(
-                    text = if (moveCache.isMoving) "EXPORTING..." else "EXPORT TO FOLDER",
-                    enabled = !moveCache.isMoving,
-                    onClick = moveCache.onMoveAll,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = "Export downloaded songs to folder" },
-                )
-                TuiButton(
-                    text = "DELETE ALL DOWNLOADS",
-                    enabled = !moveCache.isMoving,
+                    text = "REMOVE ALL DOWNLOADS",
                     onClick = onClearAll,
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .semantics { contentDescription = "Delete all downloaded songs" },
-                )
-            }
-            moveCache.message?.let { message ->
-                Text(
-                    text = "> $message",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accent,
+                            .semantics { contentDescription = "Remove all downloaded songs" },
                 )
             }
         }
@@ -341,9 +294,7 @@ internal fun DownloadsSettingsBlock(
                 downloadedItems.forEach { item ->
                     ManageDownloadItemRow(
                         item = item,
-                        onMove = { moveCache.onMoveSingle(item.songId) },
-                        onDelete = { onDeleteDownload(item.songId) },
-                        moveEnabled = !moveCache.isMoving,
+                        onDelete = { onDeleteDownload(item) },
                     )
                 }
             }
@@ -506,10 +457,7 @@ internal fun ManageDownloadsDialog(
 private fun ManageDownloadItemRow(
     item: DownloadedSongItem,
     onDelete: () -> Unit,
-    onMove: (() -> Unit)? = null,
-    moveEnabled: Boolean = true,
 ) {
-    val accent = LocalAccentColor.current
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -531,25 +479,11 @@ private fun ManageDownloadItemRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onMove != null) {
-                Text(
-                    text = "[ EXPORT ]",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (moveEnabled) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier =
-                        Modifier
-                            .semantics { contentDescription = "Export ${item.title} to folder" }
-                            .clickable(enabled = moveEnabled, onClick = onMove)
-                            .padding(4.dp),
-                )
-            }
-            Text(
-                text = "[ REMOVE ]",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.clickable(onClick = onDelete).padding(4.dp),
-            )
-        }
+        Text(
+            text = "[ REMOVE ]",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.clickable(onClick = onDelete).padding(4.dp),
+        )
     }
 }

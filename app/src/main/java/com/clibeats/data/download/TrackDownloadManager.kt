@@ -21,10 +21,12 @@ import com.clibeats.util.DiagnosticLogger
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -95,8 +98,9 @@ class TrackDownloadManager
 
         init {
             scope.launch {
-                delay(LEFTOVER_CLEANUP_DELAY_MS)
+                delay(STARTUP_MAINTENANCE_DELAY_MS)
                 store.removeLeftovers()
+                migrateLegacyDownloadsToMusicFolder()
                 // Downloaded songs without saved lyrics (older downloads) get them now, while online.
                 onlineLyrics?.let { lyrics ->
                     runCatching { lyrics.get().backfill(store.getDownloadedSongs().first()) }
@@ -108,8 +112,35 @@ class TrackDownloadManager
             }
         }
 
+        /** Moves older private app-storage downloads (`files/downloads/`) once into `Music/CLIBeats`. */
+        private suspend fun migrateLegacyDownloadsToMusicFolder() {
+            val exp = exporter ?: return
+            val legacy = runCatching { store.legacyAppStorageDownloads() }.getOrDefault(emptyList())
+            if (legacy.isEmpty()) return
+            var movedAny = false
+            for ((track, oldFile) in legacy) {
+                val saved =
+                    runCatching {
+                        exp.findInDefaultMusicFolder(track) ?: exp.saveToMusicFolder(track, oldFile)
+                    }.getOrNull() ?: continue
+                runCatching {
+                    store.registerMusicFile(track, saved.pathOrUri, saved.sizeBytes, saved.mimeType)
+                    oldFile.delete()
+                    movedAny = true
+                }
+            }
+            if (movedAny) {
+                runCatching { folder?.refreshLibrary() }
+            }
+        }
+
         private fun keepCover(track: Track) {
             covers?.let { kept -> scope.launch { runCatching { kept.keep(track) } } }
+        }
+
+        private fun prefetchOfflineAssets(track: Track) {
+            onlineLyrics?.let { lyrics -> scope.launch { lyrics.get().prefetch(track) } }
+            keepCover(track)
         }
 
         /** Drops kept covers that no downloaded song uses now. */
@@ -167,8 +198,8 @@ class TrackDownloadManager
                 }
             } finally {
                 if (pending.remove(track.id) != null) publishPending()
-                if (pending.isEmpty() && folder?.destination() != null) {
-                    scope.launch { runCatching { folder?.refreshLibrary() } }
+                if (pending.isEmpty() && folder != null) {
+                    scope.launch { runCatching { folder.refreshLibrary() } }
                 }
             }
         }
@@ -193,7 +224,7 @@ class TrackDownloadManager
                 true
             }.getOrDefault(false)
 
-        @Suppress("ReturnCount")
+        @Suppress("ReturnCount", "LongMethod")
         private suspend fun runDownload(
             track: Track,
             hash: String,
@@ -210,18 +241,28 @@ class TrackDownloadManager
                             DownloadStatus.Completed(File(existing))
                         }
                     updateStatus(track.id, status)
-                    onlineLyrics?.let { lyrics -> scope.launch { lyrics.get().prefetch(track) } }
-                    keepCover(track)
+                    prefetchOfflineAssets(track)
                     return true
                 }
 
-                folder?.destination()?.let { tree ->
-                    folder.find(tree, track)?.let { found ->
-                        store.registerDocument(track, found)
-                        updateStatus(track.id, DownloadStatus.Completed(null, found.toString()))
-                        return true
-                    }
+                val existingMusicFile = exporter?.findInDefaultMusicFolder(track)
+                if (existingMusicFile != null) {
+                    store.registerMusicFile(
+                        track,
+                        existingMusicFile.pathOrUri,
+                        existingMusicFile.sizeBytes,
+                        existingMusicFile.mimeType,
+                    )
+                    updateStatus(track.id, completedStatusFor(existingMusicFile.pathOrUri))
+                    prefetchOfflineAssets(track)
+                    return true
                 }
+
+                // Prefetch cover + lyrics concurrently while audio bytes download, so tagging adds ~0ms at the end.
+                val preloadedAssets =
+                    exporter?.let { exp ->
+                        scope.async { runCatching { exp.prefetchAssetsForDownload(track) }.getOrNull() }
+                    }
 
                 // Already streamed in full (and in high quality): copy it from the song cache, no download.
                 val cached =
@@ -231,15 +272,16 @@ class TrackDownloadManager
                         }
                     }.getOrNull()
                 if (cached != null) {
-                    return completeDownloadedTrack(track, hash, partFile, cached)
+                    return completeDownloadedTrack(track, hash, partFile, cached, preloadedAssets)
                 }
 
                 val streamUrl = fetcher.resolveStreamUrl(track, forceRefresh = false)
                 if (streamUrl == null) {
+                    preloadedAssets?.cancel()
                     updateStatus(track.id, DownloadStatus.Failed("No stream URL available"))
                     return false
                 }
-                return downloadWithRetries(track, hash, partFile, chunksFile, streamUrl)
+                return downloadWithRetries(track, hash, partFile, chunksFile, streamUrl, preloadedAssets)
             } catch (e: CancellationException) {
                 if (activeJobs[track.id] == null) {
                     store.deletePartialFiles(hash)
@@ -263,6 +305,7 @@ class TrackDownloadManager
             partFile: File,
             chunksFile: File,
             initialUrl: String,
+            preloadedAssets: Deferred<PreloadedExportAssets?>? = null,
         ): Boolean {
             var streamUrl: String? = initialUrl
             var lastError = "Download failed"
@@ -289,7 +332,7 @@ class TrackDownloadManager
                         null
                     }
                 if (format != null) {
-                    succeeded = completeDownloadedTrack(track, hash, partFile, format)
+                    succeeded = completeDownloadedTrack(track, hash, partFile, format, preloadedAssets)
                 }
                 attempt++
             }
@@ -301,8 +344,9 @@ class TrackDownloadManager
                         }
                     }.getOrNull()
                 if (cachedFallback != null) {
-                    return completeDownloadedTrack(track, hash, partFile, cachedFallback)
+                    return completeDownloadedTrack(track, hash, partFile, cachedFallback, preloadedAssets)
                 }
+                preloadedAssets?.cancel()
                 val msg = "${track.id}: $lastError"
                 DiagnosticLogger.logError("TrackDownloadManager", "DOWNLOAD_FAILED", msg)
                 updateStatus(track.id, DownloadStatus.Failed(lastError))
@@ -315,26 +359,39 @@ class TrackDownloadManager
             hash: String,
             partFile: File,
             format: DownloadFormat,
+            preloadedAssets: Deferred<PreloadedExportAssets?>? = null,
         ): Boolean {
-            val tree = folder?.destination()
-            val completed =
-                if (tree == null) {
-                    DownloadStatus.Completed(store.saveCompleted(track, hash, partFile, format))
-                } else {
-                    val uri = folder.save(tree, track, partFile, format)
-                    store.registerDocument(track, uri)
-                    store.deletePartialFiles(hash)
-                    DownloadStatus.Completed(null, uri.toString())
+            val assets =
+                preloadedAssets?.let { deferred ->
+                    withTimeoutOrNull(ASSET_FINALIZE_WAIT_MS) { deferred.await() }
+                        ?: PreloadedExportAssets(lyrics = null, coverBytes = null)
                 }
-            // Done as soon as the audio is saved. The file stays the untouched original: the app keeps the cover
-            // and lyrics itself, and Export writes them into the copy it makes (waiting here for a lyrics and cover
-            // lookup, then rewriting the whole file, made every download slower).
+            val savedToMusic =
+                exporter?.let { runCatching { it.saveToMusicFolder(track, partFile, assets) }.getOrNull() }
+            val completed =
+                if (savedToMusic != null) {
+                    store.registerMusicFile(
+                        track,
+                        savedToMusic.pathOrUri,
+                        savedToMusic.sizeBytes,
+                        savedToMusic.mimeType,
+                    )
+                    store.deletePartialFiles(hash)
+                    completedStatusFor(savedToMusic.pathOrUri)
+                } else {
+                    DownloadStatus.Completed(store.saveCompleted(track, hash, partFile, format))
+                }
             updateStatus(track.id, completed)
-            // The lyrics come along (looked up now, while online), so the song shows them offline too.
-            onlineLyrics?.let { lyrics -> scope.launch { lyrics.get().prefetch(track) } }
-            keepCover(track)
+            prefetchOfflineAssets(track)
             return true
         }
+
+        private fun completedStatusFor(pathOrUri: String): DownloadStatus.Completed =
+            if (pathOrUri.startsWith("content://")) {
+                DownloadStatus.Completed(null, pathOrUri)
+            } else {
+                DownloadStatus.Completed(File(pathOrUri))
+            }
 
         fun cancelDownload(trackId: String) {
             runCatching {
@@ -372,28 +429,70 @@ class TrackDownloadManager
                 }
             }
 
-        suspend fun deleteDownload(trackId: String) {
+        suspend fun pruneMissingDownloads() {
+            runCatching { store.pruneMissing() }
+        }
+
+        suspend fun deleteDownload(trackId: String) = deleteDownload(trackId, deleteFile = true)
+
+        suspend fun deleteDownload(
+            trackId: String,
+            deleteFile: Boolean,
+        ) = deleteDownloads(listOf(trackId), deleteFiles = deleteFile)
+
+        suspend fun deleteDownloads(
+            trackIds: List<String>,
+            deleteFiles: Boolean,
+        ) {
+            if (trackIds.isEmpty()) return
             withContext(Dispatchers.IO + NonCancellable) {
-                cancelDownload(trackId)
-                store.deleteTrackRecordAndFiles(trackId)
+                val uniqueIds = trackIds.distinct()
+                for (trackId in uniqueIds) {
+                    val track = if (deleteFiles) runCatching { store.trackFor(trackId) }.getOrNull() else null
+                    cancelDownload(trackId)
+                    store.deleteTrackRecordAndFiles(trackId, deleteFiles)
+                    if (deleteFiles && track != null) {
+                        // Also remove any matching copy in Music/CLIBeats (e.g. if DB still pointed to a legacy file).
+                        runCatching { exporter?.findInDefaultMusicFolder(track) }
+                            .getOrNull()
+                            ?.let { store.deleteStoredTarget(it.pathOrUri) }
+                    }
+                    trackTitles.remove(trackId)
+                }
                 pruneCovers()
-                trackTitles.remove(trackId)
-                _downloads.update { it - trackId }
-                if (_activeDownload.value?.trackId == trackId) _activeDownload.value = null
+                _downloads.update { it - uniqueIds.toSet() }
+                if (_activeDownload.value?.trackId in uniqueIds) _activeDownload.value = null
+                if (deleteFiles) runCatching { folder?.refreshLibrary() }
             }
         }
 
-        suspend fun deleteAllDownloads() {
+        suspend fun deleteAllDownloads() = deleteAllDownloads(deleteFiles = true)
+
+        suspend fun deleteAllDownloads(deleteFiles: Boolean) {
             withContext(Dispatchers.IO + NonCancellable) {
                 runCatching { WorkManager.getInstance(context).cancelAllWorkByTag(WORK_TAG) }
                 activeJobs.keys.toList().forEach(::cancelDownload)
                 pending.clear()
                 publishPending()
-                store.deleteAllRecordsAndFiles()
+                val tracksBeforeClear =
+                    if (deleteFiles) {
+                        runCatching { store.getDownloadedSongs().first() }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                store.deleteAllRecordsAndFiles(deleteFiles)
+                if (deleteFiles) {
+                    tracksBeforeClear.forEach { track ->
+                        runCatching { exporter?.findInDefaultMusicFolder(track) }
+                            .getOrNull()
+                            ?.let { store.deleteStoredTarget(it.pathOrUri) }
+                    }
+                }
                 pruneCovers()
                 trackTitles.clear()
                 _downloads.value = emptyMap()
                 _activeDownload.value = null
+                if (deleteFiles) runCatching { folder?.refreshLibrary() }
             }
         }
 
@@ -415,10 +514,11 @@ class TrackDownloadManager
         }
 
         companion object {
-            const val PARALLEL_DOWNLOADS = 2
+            const val PARALLEL_DOWNLOADS = 3
             private const val MAX_ATTEMPTS = 2
             private const val LOCAL_PROVIDER_ID = "local"
-            private const val LEFTOVER_CLEANUP_DELAY_MS = 30_000L
+            private const val STARTUP_MAINTENANCE_DELAY_MS = 5_000L
+            private const val ASSET_FINALIZE_WAIT_MS = 600L
             private const val WORK_TAG = "clibeats_track_download"
         }
     }

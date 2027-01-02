@@ -132,6 +132,10 @@ private fun sortFolders(
                 }.thenBy { it.name.lowercase() },
             )
         GroupSort.A_TO_Z -> groups.sortedWith(byName)
+        GroupSort.Z_TO_A ->
+            groups.sortedWith(
+                priority.thenByDescending { it.name.lowercase() }.thenByDescending { it.path.lowercase() },
+            )
         GroupSort.MOST_PLAYED ->
             groups.sortedWith(
                 priority

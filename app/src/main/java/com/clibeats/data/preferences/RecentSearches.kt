@@ -17,6 +17,12 @@ object RecentSearches {
         track: Track,
     ): List<Track> = (listOf(track) + current.filterNot { it.id == track.id }).take(MAX_TRACKS)
 
+    /** Removes a single track by [trackId] from recent searches. */
+    fun remove(
+        current: List<Track>,
+        trackId: String,
+    ): List<Track> = current.filterNot { it.id == trackId }
+
     private val listSerializer = ListSerializer(StoredTrack.serializer())
 
     fun encode(tracks: List<Track>): String = json.encodeToString(listSerializer, tracks.map(StoredTrack::from))

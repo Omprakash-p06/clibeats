@@ -96,7 +96,23 @@ object PlaybackModule {
                 val resolving =
                     ResolvingDataSource.Factory(
                         DefaultDataSource.Factory(context, httpFactory),
-                        TrackUriResolver(streamResolver, downloadedTrackDao, tier),
+                        TrackUriResolver(
+                            streamResolver = streamResolver,
+                            downloadedTrackDao = downloadedTrackDao,
+                            pinnedTier = tier,
+                            isDownloadAvailable = { path ->
+                                if (path.startsWith("content://")) {
+                                    runCatching {
+                                        context.contentResolver
+                                            .openAssetFileDescriptor(android.net.Uri.parse(path), "r")
+                                            ?.use { it.length != 0L } == true
+                                    }.getOrDefault(false)
+                                } else {
+                                    val file = java.io.File(path)
+                                    file.isFile && file.canRead() && file.length() > 0L
+                                }
+                            },
+                        ),
                     )
                 if (!cached) return@Factory resolving.createDataSource()
                 val songCache = mediaCaches.get().songCache

@@ -41,8 +41,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.clibeats.presentation.theme.LocalAccentColor
 
 /** The pages Settings opens from its main list. */
@@ -55,6 +57,7 @@ enum class SettingsSection(
     STREAMING("Playback & quality"),
     GESTURES("Gestures"),
     STORAGE("Storage & cache"),
+    HISTORY("History"),
     DOWNLOADS("Downloads"),
     BACKUP("Backup"),
     UPDATES("Updates"),
@@ -88,13 +91,14 @@ internal fun SettingsPanel(
     }
 }
 
-/** Small caps label above a group of rows. */
+/** Highlighted CLI section label above a panel or group of rows. */
 @Composable
 internal fun SettingsGroupLabel(text: String) {
+    val accent = LocalAccentColor.current
     Text(
         text = "> " + text.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
+        color = accent,
         modifier = Modifier.padding(start = 6.dp, bottom = 6.dp, top = 4.dp).semantics { heading() },
     )
 }
@@ -113,8 +117,8 @@ internal fun SettingsGroup(
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = "> " + label.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (highlighted) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
+            color = accent,
             modifier = Modifier.padding(start = 6.dp, bottom = 6.dp, top = 4.dp).semantics { heading() },
         )
         Column(
@@ -191,6 +195,7 @@ internal fun SettingsNavRow(
 }
 
 /** A row with an on/off switch; the whole row toggles it. */
+@Suppress("LongParameterList")
 @Composable
 internal fun SettingsSwitchRow(
     icon: ImageVector?,
@@ -198,12 +203,13 @@ internal fun SettingsSwitchRow(
     summary: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(role = Role.Switch) { onCheckedChange(!checked) }
+                .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
                 .padding(horizontal = if (icon != null) 14.dp else 0.dp, vertical = if (icon != null) 12.dp else 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -219,7 +225,7 @@ internal fun SettingsSwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        SettingsSwitch(checked = checked, onCheckedChange = onCheckedChange)
+        SettingsSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
 
@@ -228,17 +234,19 @@ internal fun SettingsSwitchRow(
 internal fun SettingsSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     val accent = LocalAccentColor.current
-    val color = if (checked) accent else MaterialTheme.colorScheme.onSurfaceVariant
+    val color = if (checked && enabled) accent else MaterialTheme.colorScheme.onSurfaceVariant
+    val borderColor = if (checked && enabled) accent else MaterialTheme.colorScheme.outlineVariant
     Text(
         text = if (checked) "[ ON ]" else "[ OFF ]",
         style = MaterialTheme.typography.labelMedium,
         color = color,
         modifier =
             Modifier
-                .border(1.dp, if (checked) accent else MaterialTheme.colorScheme.outlineVariant, SettingsShape)
-                .clickable(role = Role.Switch) { onCheckedChange(!checked) }
+                .border(1.dp, borderColor, SettingsShape)
+                .clickable(enabled = enabled, role = Role.Switch) { onCheckedChange(!checked) }
                 .semantics { stateDescription = if (checked) "On" else "Off" }
                 .padding(horizontal = 10.dp, vertical = 6.dp),
     )

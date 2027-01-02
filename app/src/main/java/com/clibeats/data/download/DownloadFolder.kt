@@ -35,6 +35,7 @@ class DownloadFolder
 
         suspend fun refreshLibrary() {
             lock.withLock { indexed = null }
+            runCatching { store.pruneMissing() }
             scanner.get().scan(preferences.localMusicTreeUris.first().map(Uri::parse))
         }
 
@@ -70,6 +71,7 @@ class DownloadFolder
                 val uri =
                     documents.entries.firstOrNull { it.key.substringBeforeLast('.').endsWith(suffix) }?.value
                         ?: documents["$base.opus"]
+                        ?: documents["$base.m4a"]
                 uri?.takeIf { store.available(it.toString()) }
             }
 
@@ -79,6 +81,29 @@ class DownloadFolder
         }
 
         private fun marker(track: Track) = " [${store.hashFor(track.id).take(ID_LENGTH)}]"
+
+        suspend fun saveBytes(
+            tree: Uri,
+            track: Track,
+            bytes: ByteArray,
+            format: DownloadFormat,
+        ): Uri {
+            val name = baseName(track) + marker(track) + "." + format.extension
+            val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val uri =
+                DocumentsContract.createDocument(resolver, parent, format.mimeType, name)
+                    ?: throw IOException("Cannot create audio document")
+            var complete = false
+            try {
+                val output = resolver.openOutputStream(uri, "w") ?: throw IOException("Cannot write audio")
+                output.use { out -> out.write(bytes) }
+                lock.withLock { if (indexed == tree) documents[name.lowercase()] = uri }
+                complete = true
+                return uri
+            } finally {
+                if (!complete) runCatching { DocumentsContract.deleteDocument(resolver, uri) }
+            }
+        }
 
         suspend fun save(
             tree: Uri,

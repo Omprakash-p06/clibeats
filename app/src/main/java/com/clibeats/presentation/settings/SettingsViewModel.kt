@@ -57,7 +57,81 @@ class SettingsViewModel
         private val youTubeMusicProvider: com.clibeats.data.provider.YouTubeMusicProvider? = null,
         val dailyUsage: com.clibeats.data.repository.DailyUsage? = null,
         private val homeFeedRepository: com.clibeats.data.home.HomeFeedRepository? = null,
+        private val historyRepository: com.clibeats.domain.repository.HistoryRepository? = null,
     ) : ViewModel() {
+        val historyTotalCount: StateFlow<Int> =
+            (historyRepository?.getHistoryCountAsFlow() ?: flowOf(0))
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
+
+        val historyOnlineCount: StateFlow<Int> =
+            (historyRepository?.getOnlineHistoryCountAsFlow() ?: flowOf(0))
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
+
+        val historyLocalCount: StateFlow<Int> =
+            (historyRepository?.getLocalHistoryCountAsFlow() ?: flowOf(0))
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
+
+        val recentSearchCount: StateFlow<Int> =
+            appPreferences.recentSearchTracks
+                .map { it.size }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
+
+        fun clearAllPlaybackHistory() {
+            viewModelScope.launch {
+                notices.confirm("Playback history cleared") {
+                    val now = System.currentTimeMillis()
+                    historyRepository?.clearAllHistory()
+                    appPreferences.setHomeRecentsClearedAt(now)
+                    appPreferences.setLibraryHistoryClearedAt(now)
+                    appPreferences.clearMostPlayed(now)
+                    playbackRepository?.clearPlayedHistoryBackStack()
+                }
+            }
+        }
+
+        fun clearOnlinePlaybackHistory() {
+            viewModelScope.launch {
+                notices.confirm("Online playback history cleared") {
+                    historyRepository?.clearOnlineHistory()
+                    appPreferences.setLibraryHistoryClearedAt(System.currentTimeMillis())
+                }
+            }
+        }
+
+        fun clearLocalPlaybackHistory() {
+            viewModelScope.launch {
+                notices.confirm("Local playback history cleared") {
+                    historyRepository?.clearLocalHistory()
+                }
+            }
+        }
+
+        fun clearRecentlyPlayed() {
+            viewModelScope.launch {
+                notices.confirm("Recently played cleared") {
+                    appPreferences.setHomeRecentsClearedAt(System.currentTimeMillis())
+                }
+            }
+        }
+
+        fun clearRecentSearches() {
+            viewModelScope.launch {
+                notices.confirm("Search history cleared") {
+                    appPreferences.clearRecentSearchTracks()
+                }
+            }
+        }
+
+        val shareAnonymizedData: StateFlow<Boolean> =
+            dailyUsage?.enabledFlow ?: MutableStateFlow(false)
+
+        val isAnonymizedDataAvailable: Boolean
+            get() = dailyUsage?.isAvailable == true
+
+        fun setShareAnonymizedData(enabled: Boolean) {
+            dailyUsage?.enabled = enabled
+        }
+
         val youTubeAccount: StateFlow<com.clibeats.data.auth.YouTubeAccountSession?> =
             youTubeAuthStore?.session ?: MutableStateFlow(null)
 
@@ -143,15 +217,32 @@ class SettingsViewModel
             (downloadManager?.getTotalDownloadedSizeBytes() ?: flowOf(0L))
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0L)
 
-        fun deleteDownload(songId: String) {
+        fun deleteDownload(
+            songId: String,
+            deleteFile: Boolean = true,
+        ) {
             viewModelScope.launch {
-                notices.confirm("Removed download") { downloadManager?.deleteDownload(songId) }
+                val msg = if (deleteFile) "Deleted download" else "Removed from Downloaded · file kept"
+                notices.confirm(msg) {
+                    if (deleteFile) {
+                        downloadManager?.deleteDownload(songId)
+                    } else {
+                        downloadManager?.deleteDownload(songId, deleteFile = false)
+                    }
+                }
             }
         }
 
-        fun clearAllDownloads() {
+        fun clearAllDownloads(deleteFiles: Boolean = true) {
             viewModelScope.launch {
-                notices.confirm("Downloads cleared") { downloadManager?.deleteAllDownloads() }
+                val msg = if (deleteFiles) "Deleted all downloads" else "Cleared Downloaded list · files kept"
+                notices.confirm(msg) {
+                    if (deleteFiles) {
+                        downloadManager?.deleteAllDownloads()
+                    } else {
+                        downloadManager?.deleteAllDownloads(deleteFiles = false)
+                    }
+                }
             }
         }
 
@@ -340,20 +431,33 @@ class SettingsViewModel
         /** Removes a folder (the screen releases its permission); its songs disappear on the rescan. */
         fun removeLocalFolder(uri: String) {
             viewModelScope.launch {
+                if (appPreferences.downloadTree.first() == uri) {
+                    appPreferences.setDownloadTree(null)
+                }
                 appPreferences.removeLocalMusicTreeUri(uri)
                 scanAllFolders()
             }
         }
 
         fun rescanLocalMusic() {
-            // The Rescan button re-reads every file, so tag and cover edits always show up.
+            // Incremental rescan skips unchanged files for sub-second speed while catching all added,
+            // modified, and deleted tracks immediately.
             viewModelScope.launch {
                 val before = songRepository.getLocalTracksAsFlow().first().mapTo(hashSetOf()) { it.id }
-                scanAllFolders(force = true)
+                scanAllFolders(force = false)
                 when (scanStatus.value) {
                     is ScanStatus.Done -> {
-                        val added = songRepository.getLocalTracksAsFlow().first().count { it.id !in before }
-                        notices.show("Scan complete · $added new tracks")
+                        val after = songRepository.getLocalTracksAsFlow().first().mapTo(hashSetOf()) { it.id }
+                        val added = after.count { it !in before }
+                        val removed = before.count { it !in after }
+                        val summary =
+                            when {
+                                added > 0 && removed > 0 -> "Scan complete · $added added, $removed removed"
+                                added > 0 -> "Scan complete · $added new ${if (added == 1) "track" else "tracks"}"
+                                removed > 0 -> "Scan complete · $removed removed"
+                                else -> "Scan complete · library up to date"
+                            }
+                        notices.show(summary)
                     }
                     is ScanStatus.Failed -> notices.error("Library scan failed")
                     else -> Unit
@@ -363,6 +467,7 @@ class SettingsViewModel
 
         private suspend fun scanAllFolders(force: Boolean = false) {
             val folders = appPreferences.localMusicTreeUris.first().map(Uri::parse)
+            runCatching { downloadManager?.pruneMissingDownloads() }
             runCatching { localMusicScanner?.scan(folders, force = force) }
             // Songs already in the queue still hold their old details; show the rescanned ones.
             runCatching { playbackRepository?.refreshLocalTracks() }

@@ -56,6 +56,7 @@ import com.clibeats.domain.model.Playlist
 import com.clibeats.domain.model.Track
 import com.clibeats.presentation.component.AddToPlaylistDialog
 import com.clibeats.presentation.component.CliConfirmDialog
+import com.clibeats.presentation.component.RemoveDownloadDialog
 import com.clibeats.presentation.component.SongActionsSheet
 import com.clibeats.presentation.component.TrackActionsViewModel
 import com.clibeats.presentation.component.isLocalFilePlaylist
@@ -96,6 +97,8 @@ fun PlaylistScreen(
     var addToPlaylistTrack by remember { mutableStateOf<Track?>(null) }
     var coverChangePlaylist by remember { mutableStateOf<Playlist?>(null) }
     var pendingClear by remember { mutableStateOf<ClearTarget?>(null) }
+    var downloadsToRemove by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var confirmClearAllDownloads by remember { mutableStateOf(false) }
     val downloadedIds by trackActions.downloadedTrackIds.collectAsStateWithLifecycle()
     val downloads by trackActions.downloads.collectAsStateWithLifecycle()
     val pendingIds by trackActions.pendingTrackIds.collectAsStateWithLifecycle()
@@ -137,6 +140,8 @@ fun PlaylistScreen(
 
     // An opened YouTube Music playlist renders over the browser; Back returns to the exact scroll spot.
     openedYouTube?.let { ytCollection ->
+        val editableYouTube =
+            isYouTubeSignedIn && ytCollection.item.browseId.removePrefix("VL").startsWith("PL")
         com.clibeats.presentation.home.OpenedCollectionView(
             opened = ytCollection,
             onBack = viewModel::closeYouTubePlaylist,
@@ -148,9 +153,26 @@ fun PlaylistScreen(
             downloadedIds = downloadedIds,
             onSongMenu = { addToPlaylistTrack = it },
             onRefresh = { viewModel.openYouTubePlaylist(ytCollection.item, forceRefresh = true) },
+            onRemoveClick =
+                if (editableYouTube) {
+                    { track -> viewModel.removeTrackFromYouTubePlaylist(ytCollection.item.browseId, track) }
+                } else {
+                    null
+                },
+            removeLabel = if (editableYouTube) "Remove from YouTube playlist" else "",
         )
         addToPlaylistTrack?.let { track ->
-            SongActionsSheet(track = track, onDismiss = { addToPlaylistTrack = null })
+            SongActionsSheet(
+                track = track,
+                onDismiss = { addToPlaylistTrack = null },
+                extraActionLabel = if (editableYouTube) "Remove from YouTube playlist" else null,
+                onExtraAction =
+                    if (editableYouTube) {
+                        { viewModel.removeTrackFromYouTubePlaylist(ytCollection.item.browseId, track) }
+                    } else {
+                        null
+                    },
+            )
         }
         return
     }
@@ -234,12 +256,15 @@ fun PlaylistScreen(
                                     "Long-press any song and select 'Download for offline'.",
                             onBackClick = { viewModel.selectPlaylist(null) },
                             onTrackClick = { shown, index -> viewModel.playPlaylist(shown, index, "Downloaded") },
-                            onRemoveClick = viewModel::removeFromDownloaded,
+                            onRemoveClick = { downloadsToRemove = listOf(it) },
+                            onRemoveMany = { downloadsToRemove = it },
+                            confirmRemoveInBar = false,
                             pendingIds = pendingIds,
                             removeLabel = "Remove download",
                             onSwipeRight = trackActions::swipeRight,
                             onSwipeLeft = trackActions::swipeLeft,
                             selection = selection,
+                            headerAction = clearAllAction(tracks.isNotEmpty()) { confirmClearAllDownloads = true },
                             downloadedIds = downloadedIds,
                             downloads = downloads,
                             playingTrackId = playingId,
@@ -386,6 +411,27 @@ fun PlaylistScreen(
                 }
             },
             onDismiss = { pendingClear = null },
+        )
+    }
+    if (downloadsToRemove.isNotEmpty()) {
+        val batch = downloadsToRemove
+        RemoveDownloadDialog(
+            title = batch.first().title,
+            count = batch.size,
+            onRemoveFromAppOnly = { viewModel.removeManyFromDownloaded(batch, deleteFiles = false) },
+            onDeleteFile = { viewModel.removeManyFromDownloaded(batch, deleteFiles = true) },
+            onDismiss = { downloadsToRemove = emptyList() },
+        )
+    }
+    if (confirmClearAllDownloads) {
+        val dlCount = (state as? PlaylistUiState.Success)?.selectedPlaylistTracks?.size ?: 0
+        RemoveDownloadDialog(
+            title = "Downloaded",
+            isAll = true,
+            count = dlCount,
+            onRemoveFromAppOnly = { viewModel.clearAllDownloaded(deleteFiles = false) },
+            onDeleteFile = { viewModel.clearAllDownloaded(deleteFiles = true) },
+            onDismiss = { confirmClearAllDownloads = false },
         )
     }
     playlistActions?.let { playlist ->
@@ -556,6 +602,7 @@ internal enum class SongSort(
     ARTIST_ASC("Artist A → Z", "ARTIST A→Z"),
     ARTIST_DESC("Artist Z → A", "ARTIST Z→A"),
     ALBUM_ASC("Album A → Z", "ALBUM A→Z"),
+    ALBUM_DESC("Album Z → A", "ALBUM Z→A"),
     DURATION_SHORT("Shortest first", "SHORTEST"),
     DURATION_LONG("Longest first", "LONGEST"),
 }
@@ -585,6 +632,7 @@ internal fun sortSongs(
         SongSort.ARTIST_ASC -> tracks.sortedWith(byArtist)
         SongSort.ARTIST_DESC -> tracks.sortedWith(byArtist.reversed())
         SongSort.ALBUM_ASC -> tracks.sortedWith(byAlbum)
+        SongSort.ALBUM_DESC -> tracks.sortedWith(byAlbum.reversed())
         SongSort.DURATION_SHORT ->
             tracks.sortedWith(
                 compareBy<Track> { if (it.durationMs > 0L) it.durationMs else Long.MAX_VALUE }.then(byTitle),

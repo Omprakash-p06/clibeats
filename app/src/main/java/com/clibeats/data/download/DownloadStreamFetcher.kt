@@ -158,9 +158,17 @@ class DownloadStreamFetcher
                 raf.setLength(total)
                 val target = RangeTarget(req.url, raf.channel, req.chunksFile, chunkLock, req.progress)
                 val firstLen = minOf(CHUNK_BYTES, total)
-                writeRange(firstStream, 0, firstLen, target)
-                appendCompletedChunk(req.chunksFile, 0L, chunkLock)
-                fetchMissingRanges(target, buildRanges(firstLen, total, CHUNK_BYTES))
+                val remaining = buildRanges(firstLen, total, CHUNK_BYTES)
+                // Stream chunk 0 and all remaining byte ranges concurrently as soon as 206 headers arrive.
+                coroutineScope {
+                    launch(Dispatchers.IO) {
+                        writeRange(firstStream, 0, firstLen, target)
+                        appendCompletedChunk(req.chunksFile, 0L, chunkLock)
+                    }
+                    if (remaining.isNotEmpty()) {
+                        fetchMissingRanges(target, remaining)
+                    }
+                }
             }
             requireSizeMatch(req.partFile.length(), total, "Download incomplete")
         }
@@ -290,7 +298,7 @@ class DownloadStreamFetcher
         companion object {
             private const val HTTP_PARTIAL = 206
             private const val CHUNK_BYTES = 1L * 1024 * 1024
-            private const val PARALLEL_CHUNKS = 4
+            private const val PARALLEL_CHUNKS = 6
             private const val RANGE_ATTEMPTS = 3
         }
     }

@@ -2,11 +2,17 @@
 
 package com.clibeats.playback.service
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -122,34 +128,112 @@ class PlaybackService : MediaLibraryService() {
     ): Int {
         val result = super.onStartCommand(intent, flags, startId)
         val action = intent?.action ?: return result
-        if (action.startsWith(WIDGET_ACTION_PREFIX)) {
-            // Immediately satisfy Android 12–16 FGS timeout when cold-started from a widget button tap.
+        val usingWidgetFallbackFgs =
+            if (action.startsWith(WIDGET_ACTION_PREFIX)) {
+                satisfyWidgetForegroundDeadline()
+            } else {
+                false
+            }
+        handleWidgetAction(action, usingWidgetFallbackFgs)
+        return result
+    }
+
+    private fun handleWidgetAction(
+        action: String,
+        usingFallbackFgs: Boolean,
+    ) {
+        when (action) {
+            ACTION_WIDGET_PLAY_PAUSE -> handleWidgetPlayPause(usingFallbackFgs)
+            ACTION_WIDGET_NEXT ->
+                afterRestore {
+                    playbackRepository.skipToNext()
+                    clearFallbackIfIdle(usingFallbackFgs)
+                }
+            ACTION_WIDGET_PREV ->
+                afterRestore {
+                    playbackRepository.skipToPrevious()
+                    clearFallbackIfIdle(usingFallbackFgs)
+                }
+            ACTION_WIDGET_TOGGLE_LIKE ->
+                afterRestore {
+                    playbackRepository.playbackState.value.currentTrack?.let { libraryRepository.toggleLike(it) }
+                    if (usingFallbackFgs && !player.playWhenReady) clearWidgetFallbackForeground()
+                }
+        }
+    }
+
+    private fun handleWidgetPlayPause(usingFallbackFgs: Boolean) {
+        val activeOrBuffering =
+            player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+        val playing = !activeOrBuffering
+        // Paint the pill before the player round-trip; the widget has no press state to show.
+        runCatching {
+            EntryPointAccessors
+                .fromApplication(applicationContext, CliBeatsWidgetProvider.WidgetEntryPoint::class.java)
+                .widgetUpdateCoordinator()
+                .echoPlaying(playing)
+        }
+        afterRestore {
+            if (playing) playbackRepository.play() else playbackRepository.pause()
+            if (usingFallbackFgs && (!playing || player.mediaItemCount == 0)) {
+                clearWidgetFallbackForeground()
+            }
+        }
+    }
+
+    private fun clearFallbackIfIdle(usingFallbackFgs: Boolean) {
+        if (usingFallbackFgs && (!player.playWhenReady || player.mediaItemCount == 0)) {
+            clearWidgetFallbackForeground()
+        }
+    }
+
+    /**
+     * Guarantees `startForeground()` runs immediately when cold-started via `startForegroundService()`
+     * from a home-screen widget on Android 12–16, even when the queue hasn't restored yet or the tap
+     * won't start playback (e.g. Like / paused Next / empty queue).
+     */
+    private fun satisfyWidgetForegroundDeadline(): Boolean {
+        val mediaOngoing = player.mediaItemCount > 0 && player.playWhenReady
+        if (mediaOngoing) {
             librarySession?.let {
                 @Suppress("DEPRECATION")
                 onUpdateNotification(it)
             }
+            return false
         }
-        when (action) {
-            ACTION_WIDGET_PLAY_PAUSE -> {
-                val playing = !player.isPlaying
-                // Paint the pill before the player round-trip; the widget has no press state to show.
-                runCatching {
-                    EntryPointAccessors
-                        .fromApplication(applicationContext, CliBeatsWidgetProvider.WidgetEntryPoint::class.java)
-                        .widgetUpdateCoordinator()
-                        .echoPlaying(playing)
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = getSystemService(NotificationManager::class.java)
+                if (nm?.getNotificationChannel(WIDGET_FGS_CHANNEL_ID) == null) {
+                    nm?.createNotificationChannel(
+                        NotificationChannel(
+                            WIDGET_FGS_CHANNEL_ID,
+                            "Widget controls",
+                            NotificationManager.IMPORTANCE_LOW,
+                        ).apply { setShowBadge(false) },
+                    )
                 }
-                afterRestore { if (playing) playbackRepository.play() else playbackRepository.pause() }
             }
-            ACTION_WIDGET_NEXT -> afterRestore { playbackRepository.skipToNext() }
-            ACTION_WIDGET_PREV -> afterRestore { playbackRepository.skipToPrevious() }
-            ACTION_WIDGET_TOGGLE_LIKE ->
-                afterRestore {
-                    val current = playbackRepository.playbackState.value.currentTrack ?: return@afterRestore
-                    libraryRepository.toggleLike(current)
+            val notification =
+                NotificationCompat.Builder(this, WIDGET_FGS_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_stat_clibeats)
+                    .setContentTitle("CLIBeats")
+                    .setSilent(true)
+                    .setOngoing(false)
+                    .build()
+            val fgsType =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                } else {
+                    0
                 }
-        }
-        return result
+            ServiceCompat.startForeground(this, WIDGET_FGS_NOTIFICATION_ID, notification, fgsType)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun clearWidgetFallbackForeground() {
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
     }
 
     // Every controller is accepted on purpose. A package allow-list breaks real controls: Samsung's lock
@@ -508,6 +592,8 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_WIDGET_PREV = "com.clibeats.action.WIDGET_PREV"
         const val ACTION_WIDGET_TOGGLE_LIKE = "com.clibeats.action.WIDGET_TOGGLE_LIKE"
         private const val WIDGET_ACTION_PREFIX = "com.clibeats.action.WIDGET_"
+        private const val WIDGET_FGS_CHANNEL_ID = "clibeats_widget_fgs"
+        private const val WIDGET_FGS_NOTIFICATION_ID = 4102
         private const val TAG = "CLIBeatsSession"
         private const val RECENT_ROOT = AndroidAutoBrowser.RECENT_ROOT
         private const val REPEAT_ACTION = "clibeats.REPEAT"
