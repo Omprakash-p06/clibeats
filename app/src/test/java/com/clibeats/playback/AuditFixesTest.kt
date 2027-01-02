@@ -6,7 +6,6 @@ import com.clibeats.data.provider.dto.InnerTubeContext
 import com.clibeats.data.provider.dto.InnerTubeUser
 import com.clibeats.data.provider.dto.PlaylistEdit
 import com.clibeats.data.provider.dto.PlaylistRemoveEdit
-import com.clibeats.data.repository.HistoryRepositoryImpl
 import com.clibeats.domain.model.Track
 import com.clibeats.presentation.player.SwatchSample
 import com.clibeats.presentation.player.pickVisibleHighlightSwatch
@@ -88,11 +87,6 @@ class AuditFixesTest {
             PlaylistRemoveEdit.Removal("ACTION_REMOVE_VIDEO", "dQw4w9WgXcQ", "SETVID999"),
         )
         assertThat(remove.context.user?.onBehalfOfUser).isEqualTo("brand-page-42")
-    }
-
-    @Test
-    fun `history retention cap covers a full year of Year Recap plays`() {
-        assertThat(HistoryRepositoryImpl.MAX_HISTORY_ROWS).isAtLeast(20_000)
     }
 
     @Test

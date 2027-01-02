@@ -16,7 +16,7 @@
 
 ## Library, History & Charts
 
-- **A–Z ↑ / Z–A ↓ sorting:** Added descending Z–A sorting (with descending fast-scrollbar support) everywhere A–Z sorting exists (Tracks, Artists, Albums, Folders, and Playlist Album sort).
+- **A–Z ↑ / Z–A ↓ sorting & Folders views:** Added descending Z–A sorting (with descending fast-scrollbar support) everywhere A–Z sorting exists (Tracks, Artists, Albums, Folders, and Playlist Album sort), plus the Small Grid / Large Grid / List / Details view switcher in **Library → Folders**.
 - **Centralized History controls:** Moved clearing for Playback History (all, online-only, or local-only) and Recent Searches into **Settings → History** behind CLI confirmation prompts, while keeping `[ CLEAR ]` on Home's Recently Played section and individual removal in song menus.
 - **UI & Accent polish:** Album-art accent colors now require a visually prominent, human-visible area share (ignoring tiny dark specks), and removed the outer grey border box on the Search tab so it matches Home, Library, and Settings.
 ## Charts, Queue, Widgets & Recap reliability
@@ -28,5 +28,6 @@
 - **Settings & prompt polish:** Fixed button wrapping in the anonymized data prompt, restyled Settings → Storage & cache's Download location panel in CLI theme, and highlighted Settings section headings in the active accent color.
 - **YouTube Music Brand Accounts:** Adding and removing songs on YouTube Music playlists sends the active session context (`visitorData`, client version, and `onBehalfOfUser`).
 - **Widgets & Playback:** Fixed Android 12–16 cold-start `ForegroundServiceDidNotStartInTimeException` on widget taps and fixed widget Pause while buffering.
-- **Year Recap & History:** Raised history retention to 20,000 plays so full-year Recap isn't truncated, fixed edge-to-edge padding on empty/loading states, and locked pager/controls safely during "Save all".
+- **Unlimited playback history & Year Recap:** Removed the automatic history cap (backed by fast SQL `GROUP BY` play summaries) so full-year and multi-year Year Recap is never truncated, fixed edge-to-edge padding on empty/loading states, and locked pager/controls safely during "Save all".
+- **Daily Downloads backup cleanup:** `Keep a copy in Downloads` is enabled by default and reliably replaces the previous day's backup in `Download/CLIBeats/` so only the latest snapshot remains.
 - **Queue accuracy:** Prevented consecutive duplicate Add to Queue / Play Next entries (re-adding after another song still works), fixed "Queue before radio = OFF" when Shuffle is enabled, and fixed Autoplay Radio, queue restore, and prefetch when duplicate tracks exist in the queue.

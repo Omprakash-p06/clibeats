@@ -102,6 +102,7 @@ fun LibraryScreen(
     val tracksListState = rememberLazyListState()
     val tracksGridState = rememberLazyGridState()
     val foldersListState = rememberLazyListState()
+    val foldersGridState = rememberLazyGridState()
     val artistsGridState = rememberLazyGridState()
     val albumsGridState = rememberLazyGridState()
     LaunchedEffect(toggleModeRequested) {
@@ -168,14 +169,20 @@ fun LibraryScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = CliBeatsTextSecondary,
                 )
-                CompactSortChip(
-                    command = "sort --folders",
-                    currentLabel = folderSort.label,
-                    options = GroupSort.entries,
-                    optionLabel = { it.label },
-                    isSelected = { it == folderSort },
-                    onSelect = viewModel::setFolderSort,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CompactSortChip(
+                        command = "sort --folders",
+                        currentLabel = folderSort.label,
+                        options = GroupSort.entries,
+                        optionLabel = { it.label },
+                        isSelected = { it == folderSort },
+                        onSelect = viewModel::setFolderSort,
+                    )
+                    CompactViewCycleButton(mode = groupView, onCycle = viewModel::setGroupView)
+                }
             }
         } else {
             LibraryControlBar(
@@ -274,7 +281,9 @@ fun LibraryScreen(
                                 folders = currentState.folders,
                                 localPlaylists = currentState.localFolderPlaylists,
                                 folderSort = folderSort,
+                                viewMode = groupView,
                                 listState = foldersListState,
+                                gridState = foldersGridState,
                                 onOpenFolder = { folder -> viewModel.open(OpenedGroup.Folder(folder.path)) },
                                 onPlayFolder = { folder -> viewModel.playGroup(folder.tracks, 0, folder.name) },
                                 onOpenPlaylistsHub = { viewModel.open(OpenedGroup.LocalPlaylistsHub) },
