@@ -500,7 +500,6 @@ fun SettingsScreen(
                                 onClearAllPlaybackHistory = viewModel::clearAllPlaybackHistory,
                                 onClearOnlineHistory = viewModel::clearOnlinePlaybackHistory,
                                 onClearLocalHistory = viewModel::clearLocalPlaybackHistory,
-                                onClearRecentlyPlayed = viewModel::clearRecentlyPlayed,
                                 onClearRecentSearches = viewModel::clearRecentSearches,
                             )
                         SettingsSection.BACKUP ->

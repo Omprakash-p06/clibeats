@@ -10,13 +10,15 @@
 
 - **One simple download folder (`Music/CLIBeats`):** Every download saves straight into `Internal Storage/Music/CLIBeats/` as a lossless `.opus` or `.m4a` file with title, artist, album, cover art, and synced/syllable lyrics built in — no manual export or folder pickers needed. Downloads automatically appear in both **Library → Downloaded** and **Library → Local → Folders → CLIBeats**, and older private app-storage downloads migrate automatically on launch.
 - **Two-option download removal:** Removing a download (single song or Remove All) lets you choose **Remove from Downloaded only** (keeps the audio file in `Music/CLIBeats` / Local Music) or **Delete file from phone** (removes from Downloaded and deletes the file).
+- **Faster downloads:** Streams chunk 0 and all remaining byte ranges concurrently (up to 6 parallel range connections and 3 concurrent track downloads) and prefetches cover art + lyrics in parallel with audio bytes so finalizing adds near-zero delay.
 - **Accurate, faster rescan:** Externally deleted files (including from `Music/CLIBeats` and MediaStore) are reliably pruned on rescan, even when another configured folder is unavailable. Incremental rescan, MediaStore metadata fast-path, higher parallelism, and content-addressed album cover deduplication keep rescans sub-second for 100+ tracks.
 - **Deleted download fallback:** Going back to a deleted downloaded or local song now automatically resolves and plays its matched online YouTube Music equivalent instead of failing.
 
 ## Library, History & Charts
 
 - **A–Z ↑ / Z–A ↓ sorting:** Added descending Z–A sorting (with descending fast-scrollbar support) everywhere A–Z sorting exists (Tracks, Artists, Albums, Folders, and Playlist Album sort).
-- **Centralized History controls:** Moved clearing for Playback History (all, online-only, or local-only), Recently Played, and Recent Searches into **Settings → History** behind CLI confirmation prompts, with individual removal available from song menus.
+- **Centralized History controls:** Moved clearing for Playback History (all, online-only, or local-only) and Recent Searches into **Settings → History** behind CLI confirmation prompts, while keeping `[ CLEAR ]` on Home's Recently Played section and individual removal in song menus.
+- **UI & Accent polish:** Album-art accent colors now require a visually prominent, human-visible area share (ignoring tiny dark specks), and removed the outer grey border box on the Search tab so it matches Home, Library, and Settings.
 ## Charts, Queue, Widgets & Recap reliability
 
 - **Charts & Top 50:** Always shows Global and home-country YouTube charts plus country charts for your selected music languages (e.g. Japan for Japanese), hides unselected language-specific charts, and adds Grid / Large Grid / List / Details view switching inside Charts & Top 50.

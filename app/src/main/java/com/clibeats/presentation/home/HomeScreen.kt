@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.clibeats.domain.model.Track
+import com.clibeats.presentation.component.CliConfirmDialog
 import com.clibeats.presentation.component.FastLongPress
 import com.clibeats.presentation.component.SongActionsSheet
 import com.clibeats.presentation.component.SongTableHeader
@@ -206,6 +207,17 @@ fun HomeScreen(
             )
         }
 
+    var confirmClearRecent by remember { mutableStateOf(false) }
+    if (confirmClearRecent) {
+        CliConfirmDialog(
+            command = "clear --recently-played",
+            message = "Clear the Recently Played list? Favorites and playlists aren't touched.",
+            confirmLabel = "Clear",
+            onConfirm = homeViewModel::clearRecentlyPlayed,
+            onDismiss = { confirmClearRecent = false },
+        )
+    }
+
     LazyColumn(
         state = homeListState,
         modifier =
@@ -246,7 +258,11 @@ fun HomeScreen(
             )
         if (displayedRecent.isNotEmpty()) {
             item {
-                SectionHeader(title = "Recently Played")
+                SectionHeader(
+                    title = "Recently Played",
+                    actionLabel = "[ CLEAR ]",
+                    onAction = { confirmClearRecent = true },
+                )
             }
             homeTracks(
                 keyPrefix = "recent",

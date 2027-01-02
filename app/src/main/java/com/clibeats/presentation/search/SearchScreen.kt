@@ -73,7 +73,6 @@ import com.clibeats.presentation.component.SongTableHeader
 import com.clibeats.presentation.component.SongTableRow
 import com.clibeats.presentation.component.TrackActionsViewModel
 import com.clibeats.presentation.component.TrackArtwork
-import com.clibeats.presentation.component.TuiBlock
 import com.clibeats.presentation.component.TuiTextField
 import com.clibeats.presentation.home.FeedCard
 import com.clibeats.presentation.home.OpenedCollection
@@ -190,7 +189,7 @@ fun SearchScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        TuiBlock(title = "Search Results — $providerName", modifier = Modifier.weight(1f)) {
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (query.isBlank()) {
                 val filteredRecent =
                     recentSearches.filter { track ->
@@ -219,7 +218,7 @@ fun SearchScreen(
                         },
                     )
                 }
-                return@TuiBlock
+                return@Box
             }
 
             when (val currentState = state) {

@@ -21,10 +21,12 @@ import com.clibeats.util.DiagnosticLogger
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -221,7 +224,7 @@ class TrackDownloadManager
                 true
             }.getOrDefault(false)
 
-        @Suppress("ReturnCount")
+        @Suppress("ReturnCount", "LongMethod")
         private suspend fun runDownload(
             track: Track,
             hash: String,
@@ -255,6 +258,12 @@ class TrackDownloadManager
                     return true
                 }
 
+                // Prefetch cover + lyrics concurrently while audio bytes download, so tagging adds ~0ms at the end.
+                val preloadedAssets =
+                    exporter?.let { exp ->
+                        scope.async { runCatching { exp.prefetchAssetsForDownload(track) }.getOrNull() }
+                    }
+
                 // Already streamed in full (and in high quality): copy it from the song cache, no download.
                 val cached =
                     runCatching {
@@ -263,15 +272,16 @@ class TrackDownloadManager
                         }
                     }.getOrNull()
                 if (cached != null) {
-                    return completeDownloadedTrack(track, hash, partFile, cached)
+                    return completeDownloadedTrack(track, hash, partFile, cached, preloadedAssets)
                 }
 
                 val streamUrl = fetcher.resolveStreamUrl(track, forceRefresh = false)
                 if (streamUrl == null) {
+                    preloadedAssets?.cancel()
                     updateStatus(track.id, DownloadStatus.Failed("No stream URL available"))
                     return false
                 }
-                return downloadWithRetries(track, hash, partFile, chunksFile, streamUrl)
+                return downloadWithRetries(track, hash, partFile, chunksFile, streamUrl, preloadedAssets)
             } catch (e: CancellationException) {
                 if (activeJobs[track.id] == null) {
                     store.deletePartialFiles(hash)
@@ -295,6 +305,7 @@ class TrackDownloadManager
             partFile: File,
             chunksFile: File,
             initialUrl: String,
+            preloadedAssets: Deferred<PreloadedExportAssets?>? = null,
         ): Boolean {
             var streamUrl: String? = initialUrl
             var lastError = "Download failed"
@@ -321,7 +332,7 @@ class TrackDownloadManager
                         null
                     }
                 if (format != null) {
-                    succeeded = completeDownloadedTrack(track, hash, partFile, format)
+                    succeeded = completeDownloadedTrack(track, hash, partFile, format, preloadedAssets)
                 }
                 attempt++
             }
@@ -333,8 +344,9 @@ class TrackDownloadManager
                         }
                     }.getOrNull()
                 if (cachedFallback != null) {
-                    return completeDownloadedTrack(track, hash, partFile, cachedFallback)
+                    return completeDownloadedTrack(track, hash, partFile, cachedFallback, preloadedAssets)
                 }
+                preloadedAssets?.cancel()
                 val msg = "${track.id}: $lastError"
                 DiagnosticLogger.logError("TrackDownloadManager", "DOWNLOAD_FAILED", msg)
                 updateStatus(track.id, DownloadStatus.Failed(lastError))
@@ -347,8 +359,15 @@ class TrackDownloadManager
             hash: String,
             partFile: File,
             format: DownloadFormat,
+            preloadedAssets: Deferred<PreloadedExportAssets?>? = null,
         ): Boolean {
-            val savedToMusic = exporter?.let { runCatching { it.saveToMusicFolder(track, partFile) }.getOrNull() }
+            val assets =
+                preloadedAssets?.let { deferred ->
+                    withTimeoutOrNull(ASSET_FINALIZE_WAIT_MS) { deferred.await() }
+                        ?: PreloadedExportAssets(lyrics = null, coverBytes = null)
+                }
+            val savedToMusic =
+                exporter?.let { runCatching { it.saveToMusicFolder(track, partFile, assets) }.getOrNull() }
             val completed =
                 if (savedToMusic != null) {
                     store.registerMusicFile(
@@ -462,10 +481,11 @@ class TrackDownloadManager
         }
 
         companion object {
-            const val PARALLEL_DOWNLOADS = 2
+            const val PARALLEL_DOWNLOADS = 3
             private const val MAX_ATTEMPTS = 2
             private const val LOCAL_PROVIDER_ID = "local"
             private const val STARTUP_MAINTENANCE_DELAY_MS = 5_000L
+            private const val ASSET_FINALIZE_WAIT_MS = 600L
             private const val WORK_TAG = "clibeats_track_download"
         }
     }

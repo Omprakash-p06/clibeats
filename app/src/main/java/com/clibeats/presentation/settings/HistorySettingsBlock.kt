@@ -33,13 +33,12 @@ private enum class HistoryClearPrompt {
     ALL_PLAYBACK,
     ONLINE_PLAYBACK,
     LOCAL_PLAYBACK,
-    RECENTLY_PLAYED,
     RECENT_SEARCHES,
 }
 
 /**
- * Settings → History: unified CLI-styled controls to clear playback history (all, online, or local),
- * Home's Recently Played list, and Recent Searches, each behind a terminal confirmation prompt.
+ * Settings → History: unified CLI-styled controls to clear playback history (all, online, or local)
+ * and Recent Searches, each behind a terminal confirmation prompt.
  */
 @Composable
 internal fun HistorySettingsBlock(
@@ -50,7 +49,6 @@ internal fun HistorySettingsBlock(
     onClearAllPlaybackHistory: () -> Unit,
     onClearOnlineHistory: () -> Unit,
     onClearLocalHistory: () -> Unit,
-    onClearRecentlyPlayed: () -> Unit,
     onClearRecentSearches: () -> Unit,
 ) {
     var prompt by remember { mutableStateOf<HistoryClearPrompt?>(null) }
@@ -85,14 +83,6 @@ internal fun HistorySettingsBlock(
                         "history stay untouched.",
                 confirmLabel = "Clear local",
                 onConfirm = onClearLocalHistory,
-                onDismiss = { prompt = null },
-            )
-        HistoryClearPrompt.RECENTLY_PLAYED ->
-            CliConfirmDialog(
-                command = "clear --recently-played",
-                message = "Clear the Recently Played list on Home? Favorites and playlists stay untouched.",
-                confirmLabel = "Clear",
-                onConfirm = onClearRecentlyPlayed,
                 onDismiss = { prompt = null },
             )
         HistoryClearPrompt.RECENT_SEARCHES ->
@@ -145,17 +135,7 @@ internal fun HistorySettingsBlock(
             )
         }
 
-        SettingsPanel(label = "Recently played & search") {
-            HistoryActionRow(
-                title = "Recently played",
-                value = "Home screen shelf",
-                hint = "Clears the Recently Played list without wiping full history.",
-                actionLabel = "Clear",
-                enabled = true,
-                actionDescription = "Clear recently played",
-                onAction = { prompt = HistoryClearPrompt.RECENTLY_PLAYED },
-            )
-            HistoryDivider()
+        SettingsPanel(label = "Search history") {
             HistoryActionRow(
                 title = "Recent searches",
                 value =

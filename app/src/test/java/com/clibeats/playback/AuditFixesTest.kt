@@ -8,6 +8,8 @@ import com.clibeats.data.provider.dto.PlaylistEdit
 import com.clibeats.data.provider.dto.PlaylistRemoveEdit
 import com.clibeats.data.repository.HistoryRepositoryImpl
 import com.clibeats.domain.model.Track
+import com.clibeats.presentation.player.SwatchSample
+import com.clibeats.presentation.player.pickVisibleHighlightSwatch
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -91,5 +93,31 @@ class AuditFixesTest {
     @Test
     fun `history retention cap covers a full year of Year Recap plays`() {
         assertThat(HistoryRepositoryImpl.MAX_HISTORY_ROWS).isAtLeast(20_000)
+    }
+
+    @Test
+    fun `artwork accent ignores tiny dark blue specks and picks visible prominent highlight color`() {
+        val black = 0xFF101010.toInt()
+        val tinyDarkBlue = 0xFF001440.toInt()
+        val tinyBrightBlue = 0xFF0066FF.toInt()
+        val prominentOrange = 0xFFFF6A00.toInt()
+
+        // Mostly dark cover with only a 0.5% dark-blue speck and 1% bright blue dot -> returns null (keep theme).
+        val speckOnly =
+            listOf(
+                SwatchSample(black, population = 9_850),
+                SwatchSample(tinyDarkBlue, population = 50),
+                SwatchSample(tinyBrightBlue, population = 100),
+            )
+        assertThat(pickVisibleHighlightSwatch(speckOnly)).isNull()
+
+        // Prominent 20% orange highlight beats a 5% dark-blue shadow.
+        val withHighlight =
+            listOf(
+                SwatchSample(black, population = 7_500),
+                SwatchSample(tinyDarkBlue, population = 500),
+                SwatchSample(prominentOrange, population = 2_000),
+            )
+        assertThat(pickVisibleHighlightSwatch(withHighlight)?.rgb).isEqualTo(prominentOrange)
     }
 }

@@ -38,6 +38,7 @@ import com.clibeats.util.artworkUrlFor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -61,6 +62,11 @@ data class SavedMusicFile(
     val pathOrUri: String,
     val sizeBytes: Long,
     val mimeType: String,
+)
+
+internal class PreloadedExportAssets(
+    val lyrics: Lyrics?,
+    val coverBytes: ByteArray?,
 )
 
 /** Copies downloaded songs as Ogg Opus files with embedded tags and lyrics. */
@@ -280,15 +286,37 @@ class DownloadExporter
         }
 
         /**
+         * Prefetches cover bytes and lyrics with a tight timeout so they can run in parallel
+         * with the audio stream download and add zero extra latency when finalizing.
+         */
+        internal suspend fun prefetchAssetsForDownload(track: Track): PreloadedExportAssets =
+            withContext(Dispatchers.IO) {
+                val cachedLyrics = onlineLyrics?.get()?.cached(track)
+                val lyricsDeferred =
+                    async {
+                        cachedLyrics ?: withTimeoutOrNull(INLINE_LYRICS_TIMEOUT_MS) { resolveLyrics(track) }
+                    }
+                val coverDeferred =
+                    async {
+                        withTimeoutOrNull(INLINE_COVER_TIMEOUT_MS) { resolveCoverBytes(track.artworkUrl) }
+                    }
+                PreloadedExportAssets(
+                    lyrics = lyricsDeferred.await(),
+                    coverBytes = coverDeferred.await(),
+                )
+            }
+
+        /**
          * Remuxes [sourceFile] losslessly to `.opus` or `.m4a` with full metadata, cover art, and lyrics,
          * and writes it directly into `Internal Storage / Music / CLIBeats`.
          */
         internal suspend fun saveToMusicFolder(
             track: Track,
             sourceFile: File,
+            preloaded: PreloadedExportAssets? = null,
         ): SavedMusicFile? =
             withContext(Dispatchers.IO) {
-                val prepared = prepareTaggedAudio(track, sourceFile) ?: return@withContext null
+                val prepared = prepareTaggedAudio(track, sourceFile, preloaded) ?: return@withContext null
                 val (taggedBytes, format) = prepared
                 val (cleanTitle, cleanArtist) = cleanCredits(track.title, track.artist)
                 val baseName = sanitizeBaseName(cleanTitle, cleanArtist)
@@ -375,6 +403,7 @@ class DownloadExporter
         internal suspend fun prepareTaggedAudio(
             track: Track,
             sourceFile: File,
+            preloaded: PreloadedExportAssets? = null,
         ): Pair<ByteArray, DownloadFormat>? =
             withContext(Dispatchers.IO) {
                 val item =
@@ -398,7 +427,7 @@ class DownloadExporter
                         }
                         ExportKind.M4A -> readStandardM4aBytes(item) to "export.m4a"
                     }
-                val metadata = buildExportMetadata(track, remuxed)
+                val metadata = buildExportMetadata(track, remuxed, preloaded)
                 val tagged = AudioTagWriter.writeBytes(remuxed, tagHint, metadata) ?: remuxed
                 tagged to DownloadFormat(kind.extension, kind.mimeType)
             }
@@ -406,14 +435,25 @@ class DownloadExporter
         private suspend fun buildExportMetadata(
             track: Track,
             source: ByteArray,
+            preloaded: PreloadedExportAssets? = null,
         ): AudioExportMetadata {
             val (title, artist) = cleanCredits(track.title, track.artist)
             val album = AudioExportMetadata.normalizeAlbum(track.album, title)
             val embedded = TagLyricsReader.read(ByteArraySource(source)).mapNotNull(LrcParser::parse)
-            val cached = onlineLyrics?.get()?.cached(track)
-            val lyrics = pickBest(embedded + listOfNotNull(cached ?: resolveLyrics(track)))
+            val resolvedLyrics =
+                if (preloaded != null) {
+                    preloaded.lyrics ?: onlineLyrics?.get()?.cached(track)
+                } else {
+                    onlineLyrics?.get()?.cached(track) ?: resolveLyrics(track)
+                }
+            val lyrics = pickBest(embedded + listOfNotNull(resolvedLyrics))
             val (plain, timed) = formatExportLyrics(lyrics)
-            val coverBytes = resolveCoverBytes(track.artworkUrl)
+            val coverBytes =
+                if (preloaded != null) {
+                    preloaded.coverBytes ?: track.artworkUrl?.takeIf { it.isNotBlank() }?.let(::readLocalOrCachedCover)
+                } else {
+                    resolveCoverBytes(track.artworkUrl)
+                }
             return AudioExportMetadata(
                 title = title,
                 artist = artist,
@@ -686,6 +726,8 @@ class DownloadExporter
             private const val MAX_COVER_BYTES = 300_000
             private const val MAX_BASE_NAME = 120
             private const val COVER_FETCH_TIMEOUT_MS = 3_000L
+            private const val INLINE_LYRICS_TIMEOUT_MS = 2_000L
+            private const val INLINE_COVER_TIMEOUT_MS = 2_000L
             private val INVALID_FILENAME_CHARS = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]+")
 
             internal fun sanitizeBaseName(
